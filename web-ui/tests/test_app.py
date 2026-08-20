@@ -2,7 +2,9 @@
 
 from pathlib import Path
 
+import pytest
 from aiohttp.test_utils import TestClient, TestServer
+from bridge_tool.config import ConfigurationError
 
 from bridge_web import __version__
 from bridge_web.app import STATIC_DIR, create_app
@@ -19,15 +21,23 @@ async def test_health_reports_ok_without_a_config():
         assert body["config_loaded"] is False
 
 
-async def test_health_reports_a_loaded_config(tmp_path: Path):
-    config = tmp_path / "config.toml"
-    config.write_text("")
-
-    async with TestClient(TestServer(create_app(config_path=config))) as client:
+async def test_health_reports_a_loaded_config(config_file: Path):
+    async with TestClient(TestServer(create_app(config_path=config_file))) as client:
         response = await client.get("/api/health")
 
         assert response.status == 200
-        assert (await response.json())["config_loaded"] is True
+        body = await response.json()
+        assert body["config_loaded"] is True
+        assert body["config_valid"] is True
+
+
+def test_an_invalid_config_file_fails_at_startup(tmp_path: Path):
+    # Better to refuse to start than to fail at the first bridge operation.
+    empty = tmp_path / "config.toml"
+    empty.write_text("")
+
+    with pytest.raises(ConfigurationError):
+        create_app(config_path=empty)
 
 
 async def test_index_is_served():

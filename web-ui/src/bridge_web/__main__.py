@@ -79,7 +79,14 @@ def main(argv: list[str] | None = None) -> int:
             file=sys.stderr,
         )
 
-    app = create_app(config_path=args.config)
+    from bridge_tool.config import ConfigurationError
+
+    try:
+        app = create_app(config_path=args.config)
+    except ConfigurationError as exc:
+        # Fail at startup rather than at the first bridge operation.
+        print(f"✗ Configuration error: {exc}", file=sys.stderr)
+        return 1
 
     print(f"Bridge web UI listening on http://{args.host}:{args.port}", file=sys.stderr)
     web.run_app(app, host=args.host, port=args.port, print=None)

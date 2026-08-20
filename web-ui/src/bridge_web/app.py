@@ -11,6 +11,10 @@ from pathlib import Path
 
 from aiohttp import web
 
+from bridge_web import api
+from bridge_web.security import guard_mutating_requests
+from bridge_web.settings import Settings
+
 logger = logging.getLogger(__name__)
 
 #: Static assets ship inside the package so they resolve from a built wheel too,
@@ -24,14 +28,16 @@ CONFIG_PATH: web.AppKey[Path | None] = web.AppKey("config_path")
 
 
 async def handle_health(request: web.Request) -> web.Response:
-    """Liveness probe. Deliberately does no network I/O and needs no config."""
+    """Liveness probe. Deliberately does no network I/O."""
     from bridge_web import __version__
 
+    settings = request.app[api.SETTINGS]
     return web.json_response(
         {
             "status": "ok",
             "version": __version__,
             "config_loaded": request.app[CONFIG_PATH] is not None,
+            "config_valid": settings.is_valid(),
         }
     )
 
@@ -44,26 +50,36 @@ async def handle_index(request: web.Request) -> web.StreamResponse:
     return web.FileResponse(index)
 
 
-def create_app(config_path: Path | None = None) -> web.Application:
+def create_app(
+    config_path: Path | None = None, settings: Settings | None = None
+) -> web.Application:
     """Build the aiohttp application.
 
     Args:
-        config_path: Path to a ``bridge_tool`` ``config.toml``. May be ``None`` so
-            the app can be constructed without touching a real config (tests).
+        config_path: Path to a ``bridge_tool`` ``config.toml``. May be ``None``,
+            in which case the endpoints and keys must come from the UI.
+        settings: Pre-built :class:`Settings` to use instead of loading
+            ``config_path``. Intended for tests.
 
     Returns:
         A configured, not-yet-running :class:`aiohttp.web.Application`.
+
+    Raises:
+        ConfigurationError: If ``config_path`` names a file that is unparseable
+            or fails validation.
     """
-    app = web.Application()
+    app = web.Application(middlewares=[guard_mutating_requests])
     app[CONFIG_PATH] = config_path
+    app[api.SETTINGS] = settings if settings is not None else Settings(config_path)
 
     app.add_routes(
         [
             web.get("/", handle_index),
             web.get("/api/health", handle_health),
-            web.static("/static", STATIC_DIR, name="static"),
         ]
     )
+    api.add_routes(app)
+    app.add_routes([web.static("/static", STATIC_DIR, name="static")])
 
     logger.info("Application created (config_path=%s)", config_path)
     return app
