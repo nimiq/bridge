@@ -12,6 +12,7 @@ from pathlib import Path
 from aiohttp import web
 
 from bridge_web import api
+from bridge_web.jobs import JobRunner
 from bridge_web.security import guard_mutating_requests
 from bridge_web.settings import Settings
 
@@ -50,6 +51,16 @@ async def handle_index(request: web.Request) -> web.StreamResponse:
     return web.FileResponse(index)
 
 
+async def _start_jobs(app: web.Application) -> None:
+    """Bring up the worker thread that runs bridge flows."""
+    app[api.JOBS].start()
+
+
+async def _stop_jobs(app: web.Application) -> None:
+    """Tear the worker thread down, cancelling anything still in flight."""
+    app[api.JOBS].stop()
+
+
 def create_app(
     config_path: Path | None = None, settings: Settings | None = None
 ) -> web.Application:
@@ -71,6 +82,10 @@ def create_app(
     app = web.Application(middlewares=[guard_mutating_requests])
     app[CONFIG_PATH] = config_path
     app[api.SETTINGS] = settings if settings is not None else Settings(config_path)
+    app[api.JOBS] = JobRunner()
+
+    app.on_startup.append(_start_jobs)
+    app.on_cleanup.append(_stop_jobs)
 
     app.add_routes(
         [

@@ -14,12 +14,16 @@ from typing import Any
 from aiohttp import web
 from bridge_tool.config import ConfigurationError
 
+from bridge_web.jobs import JobRunner
 from bridge_web.settings import Settings
 
 logger = logging.getLogger(__name__)
 
 #: Typed app key for the shared :class:`Settings` instance.
 SETTINGS: web.AppKey[Settings] = web.AppKey("settings")
+
+#: Typed app key for the shared :class:`JobRunner`.
+JOBS: web.AppKey[JobRunner] = web.AppKey("jobs")
 
 
 async def _read_json_object(request: web.Request) -> dict[str, Any]:
