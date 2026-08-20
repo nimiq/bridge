@@ -15,6 +15,7 @@ from bridge_web import api
 from bridge_web.jobs import JobRunner
 from bridge_web.security import guard_mutating_requests
 from bridge_web.settings import Settings
+from bridge_web.status import StatusProbe
 
 logger = logging.getLogger(__name__)
 
@@ -81,8 +82,10 @@ def create_app(
     """
     app = web.Application(middlewares=[guard_mutating_requests])
     app[CONFIG_PATH] = config_path
-    app[api.SETTINGS] = settings if settings is not None else Settings(config_path)
+    resolved = settings if settings is not None else Settings(config_path)
+    app[api.SETTINGS] = resolved
     app[api.JOBS] = JobRunner()
+    app[api.STATUS] = StatusProbe(resolved)
 
     app.on_startup.append(_start_jobs)
     app.on_cleanup.append(_stop_jobs)
