@@ -36,6 +36,15 @@ from .orchestrator import (
     BridgeOrchestrator,
     BridgeOrchestratorError,
 )
+
+# Export progress reporting
+from .progress import (
+    BURN_STEPS,
+    LOCK_STEPS,
+    MINT_STEPS,
+    RELEASE_STEPS,
+    ProgressFn,
+)
 from .retry import (
     NetworkError,
     NonTransientError,
@@ -56,6 +65,12 @@ __all__ = [
     # Orchestrator
     "BridgeOrchestrator",
     "BridgeOrchestratorError",
+    # Progress reporting
+    "ProgressFn",
+    "LOCK_STEPS",
+    "MINT_STEPS",
+    "BURN_STEPS",
+    "RELEASE_STEPS",
     # Clients
     "EvmClient",
     "EvmClientError",
