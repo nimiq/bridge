@@ -36,6 +36,7 @@ from .nimiq_release import (
     ORACLE_SLOT_DEPOSIT,
     contracts_creation_cost,
 )
+from .progress import ProgressFn, emit
 
 logger = logging.getLogger(__name__)
 
@@ -355,6 +356,7 @@ class BurnFlow:
         fee_luna: int = 0,
         will_release: bool = True,
         on_sent: Callable[[str], None] | None = None,
+        progress: ProgressFn | None = None,
     ) -> dict[str, Any]:
         """Burn wNIM on the EVM chain to `nimiq_address` with the target's next release nonce.
 
@@ -363,8 +365,10 @@ class BurnFlow:
         burn this tool's key could not release, or whose fee is invalid, is refused before burning;
         without it, one to an account other than a basic one, which has no key to sign a release.
         Either way, so is a burn the configured Nimiq bridge could not release (`_burn_target`).
-        `on_sent` gets the burn's hash before it is confirmed; errors redact hashes.
+        `on_sent` gets the burn's hash before it is confirmed; errors redact hashes. `progress` is
+        told of each of `BURN_STEPS`.
         """
+        emit(progress, "burn_check", "start", target_address=nimiq_address, amount_luna=amount_luna)
         try:
             if not validate_nimiq_address(nimiq_address):
                 raise BridgeOrchestratorError(f"Invalid Nimiq address: {nimiq_address}")
@@ -386,13 +390,22 @@ class BurnFlow:
                         + ": the burn would never be released"
                     )
             evm_bridge = await self._burn_target()
+            emit(progress, "burn_check", "done")
+
+            emit(progress, "burn_nonce", "start")
             nonce = await self.nimiq_client.get_bridge_nonce(bytes_to_nimiq_address(target)) + 1
+            emit(progress, "burn_nonce", "done", nonce=nonce)
+
+            emit(progress, "burn_send", "start")
             tx_hash = await self.evm_client.send_burn(
                 evm_bridge, self._load_abi("EvmBridge.json"), target, nonce, amount_luna
             )
             logger.info("Burn sent", extra={"tx_hash": tx_hash, "nonce": nonce})
             if on_sent:
                 on_sent(tx_hash)
+            emit(progress, "burn_send", "done", evm_tx_hash=tx_hash)
+
+            emit(progress, "burn_confirm", "start")
             try:
                 receipt = self.evm_client.wait_for_burn(tx_hash)
             except EvmClientError as e:
@@ -406,6 +419,7 @@ class BurnFlow:
                 "Burn confirmed on the EVM chain",
                 extra={"tx_hash": tx_hash, "block_number": receipt.blockNumber},
             )
+            emit(progress, "burn_confirm", "done", evm_block_number=receipt.blockNumber)
             return {
                 "evm_tx_hash": tx_hash,
                 "evm_block_number": receipt.blockNumber,
@@ -485,13 +499,18 @@ class BurnFlow:
         choose: Callable[[list[bytes]], int],
         attempts: int,
         delay: float,
+        progress: ProgressFn | None = None,
     ) -> ReleaseProof:
         """The relayer's proof against its newest root, once the oracle holds what it computes."""
         for attempt in range(1, attempts + 1):
             proofs = await self.monitor_client.get_proofs(evm_tx_hash, max_attempts=30, delay=2.0)
             served = proofs[choose([p.record for p in proofs])]
             proof = ReleaseProof(served.record, served.path, served.oracle_index)
+            if attempt == 1:
+                emit(progress, "release_proof", "done")
+                emit(progress, "release_oracle", "start", oracle_index=proof.oracle_index)
             if await self._oracle_holds(proof):
+                emit(progress, "release_oracle", "done", oracle_index=proof.oracle_index)
                 return proof
             logger.info(
                 "The Nimiq oracle does not hold the relayer's root yet",
@@ -561,14 +580,17 @@ class BurnFlow:
         oracle_attempts: int = 60,
         oracle_delay: float = 5.0,
         timeout: int = 300,
+        progress: ProgressFn | None = None,
     ) -> dict[str, Any]:
         """Release a burn on Nimiq, signed by its target with this tool's key.
 
         The proof comes from the relayer, or with `self_relay` from public chain data alone, and
         is checked against the Nimiq oracle before signing. Running it again signs against a fresh
-        proof; two releases of one burn carry the same nonce, so only one can land.
+        proof; two releases of one burn carry the same nonce, so only one can land. `progress` is
+        told of each of `RELEASE_STEPS`.
         """
         proof_source = "self-relay" if self_relay else "bridge-monitor"
+        emit(progress, "release_proof", "start", evm_tx_hash=evm_tx_hash, proof_source=proof_source)
         try:
             key, target = self._release_key()
             evm_bridge, nimiq_bridge = self._bridges()
@@ -581,11 +603,16 @@ class BurnFlow:
 
             if self_relay:
                 proof = await self._self_relayed_proof(evm_tx_hash, choose)
+                # Rebuilding the proof already checked it against the oracle.
+                emit(progress, "release_proof", "done")
+                emit(progress, "release_oracle", "start", oracle_index=proof.oracle_index)
+                emit(progress, "release_oracle", "done", oracle_index=proof.oracle_index)
             else:
                 proof = await self._relayer_proof(
-                    evm_tx_hash, choose, oracle_attempts, oracle_delay
+                    evm_tx_hash, choose, oracle_attempts, oracle_delay, progress
                 )
             burn = Burn.parse(proof.record)
+            emit(progress, "release_send", "start", nonce=burn.nonce, amount_luna=burn.amount_luna)
             release = Release(
                 bridge=nimiq_bridge,
                 target=target,
@@ -606,6 +633,9 @@ class BurnFlow:
                     extra={"computed": tx_hash, "node": sent},
                 )
             logger.info("Release sent", extra={"tx_hash": tx_hash})
+            emit(progress, "release_send", "done", nimiq_tx_hash=tx_hash)
+
+            emit(progress, "release_confirm", "start")
             try:
                 tx = await self.nimiq_client.wait_for_transaction(tx_hash, timeout=timeout)
             except NimiqClientError as e:
@@ -613,6 +643,7 @@ class BurnFlow:
                     f"The release was not included: {e}. Running `release` again with the same "
                     "burn hash signs it against a fresh proof."
                 ) from e
+            emit(progress, "release_confirm", "done", nimiq_block_number=tx.get("blockNumber"))
             return {
                 "evm_tx_hash": evm_tx_hash,
                 "nimiq_tx_hash": tx_hash,
@@ -639,12 +670,19 @@ class BurnFlow:
         amount_luna: int,
         fee_luna: int = 0,
         on_sent: Callable[[str], None] | None = None,
+        progress: ProgressFn | None = None,
     ) -> dict[str, Any]:
         """Burn on the EVM chain, then release to the same address on Nimiq."""
         burn = await self.execute_burn_flow(
-            nimiq_address, amount_luna=amount_luna, fee_luna=fee_luna, on_sent=on_sent
+            nimiq_address,
+            amount_luna=amount_luna,
+            fee_luna=fee_luna,
+            on_sent=on_sent,
+            progress=progress,
         )
-        release = await self.execute_release_flow(burn["evm_tx_hash"], fee_luna=fee_luna)
+        release = await self.execute_release_flow(
+            burn["evm_tx_hash"], fee_luna=fee_luna, progress=progress
+        )
         return {**burn, **release}
 
 
