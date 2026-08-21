@@ -3,27 +3,146 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Nimiq ↔ Polygon Bridge</title>
+    <meta name="color-scheme" content="dark" />
+    <title>Bridge Console</title>
     <link rel="stylesheet" href="/static/styles.css" />
   </head>
   <body>
-    <header class="topbar">
-      <h1>Nimiq&nbsp;↔&nbsp;Polygon Bridge</h1>
-      <span class="badge" id="server-badge" data-state="pending">connecting…</span>
+    <header class="masthead">
+      <h1 class="masthead__mark">
+        <span class="masthead__glyph" aria-hidden="true"></span>
+        Bridge Console
+      </h1>
+
+      <!-- Health strip: the three systems a transfer depends on, plus the one
+           number that silently breaks mints when it drifts. -->
+      <div class="health" id="health" hidden>
+        <span class="health__node" data-chain="nimiq">
+          <i class="health__dot"></i>Nimiq<b class="health__value" data-field="nimiq-height">—</b>
+        </span>
+        <span class="health__node" data-chain="relay">
+          <i class="health__dot"></i>Relayer<b class="health__value" data-field="relay-events">—</b>
+        </span>
+        <span class="health__node" data-chain="polygon">
+          <i class="health__dot"></i>Polygon<b class="health__value" data-field="polygon-height">—</b>
+        </span>
+        <span class="health__lag" data-field="oracle-lag" hidden></span>
+      </div>
     </header>
 
-    <main id="app">
-      <!-- Views (Status / Mint / Burn / Settings / History) land in step 6. -->
-      <section class="card">
-        <h2>Scaffolding</h2>
-        <p>
-          The server is up. Views for <strong>Status</strong>, <strong>Mint</strong> and
-          <strong>Burn</strong> are not built yet.
+    <nav class="tabs" aria-label="Sections">
+      <button class="tab" data-view="transfer" aria-current="page">Transfer</button>
+      <button class="tab" data-view="status">Status</button>
+      <button class="tab" data-view="settings">Settings</button>
+      <button class="tab" data-view="history">History</button>
+    </nav>
+
+    <main>
+      <!-- ── Transfer ────────────────────────────────────────────────── -->
+      <section class="view" id="view-transfer">
+        <div class="directions">
+          <form class="direction" id="form-mint" data-kind="mint" novalidate>
+            <header class="direction__head">
+              <span class="direction__route">
+                <b data-chain="nimiq">Nimiq</b>
+                <span class="direction__arrow" aria-hidden="true">→</span>
+                <b data-chain="polygon">Polygon</b>
+              </span>
+              <p class="direction__gloss">Lock NIM, mint wNIM</p>
+            </header>
+            <label class="field">
+              <span class="field__label">Destination address on Polygon</span>
+              <input name="eth_address" placeholder="0x…" autocomplete="off" spellcheck="false" required />
+            </label>
+            <label class="field">
+              <span class="field__label">Amount<em>NIM</em></span>
+              <input name="amount" inputmode="decimal" placeholder="0.001" autocomplete="off" required />
+            </label>
+            <p class="field__note" data-role="hint"></p>
+            <button class="go" type="submit">Start transfer</button>
+          </form>
+
+          <form class="direction" id="form-burn" data-kind="burn" novalidate>
+            <header class="direction__head">
+              <span class="direction__route">
+                <b data-chain="polygon">Polygon</b>
+                <span class="direction__arrow" aria-hidden="true">→</span>
+                <b data-chain="nimiq">Nimiq</b>
+              </span>
+              <p class="direction__gloss">Burn wNIM, release NIM</p>
+            </header>
+            <label class="field">
+              <span class="field__label">Destination address on Nimiq</span>
+              <input name="nimiq_address" placeholder="NQ…" autocomplete="off" spellcheck="false" required />
+            </label>
+            <label class="field">
+              <span class="field__label">Amount<em>NIM</em></span>
+              <input name="amount" inputmode="decimal" placeholder="0.001" autocomplete="off" required />
+            </label>
+            <p class="field__note" data-role="hint"></p>
+            <button class="go" type="submit">Start transfer</button>
+          </form>
+        </div>
+
+        <p class="alert" id="transfer-alert" hidden></p>
+
+        <section class="run" id="run" hidden>
+          <header class="run__head">
+            <span class="run__eyebrow" data-role="kind"></span>
+            <span class="run__state" data-role="state"></span>
+            <span class="run__elapsed" data-role="elapsed"></span>
+            <button class="run__cancel" type="button" data-role="cancel" hidden>Cancel</button>
+          </header>
+
+          <div class="lanes" aria-hidden="true">
+            <span data-chain="nimiq">Nimiq</span>
+            <span data-chain="relay">Relayer</span>
+            <span data-chain="polygon">Polygon</span>
+          </div>
+
+          <ol class="track" id="track"></ol>
+        </section>
+
+        <p class="empty" id="run-empty">
+          No transfer running. Pick a direction above and start one.
         </p>
-        <dl class="kv" id="health"></dl>
+      </section>
+
+      <!-- ── Status ──────────────────────────────────────────────────── -->
+      <section class="view" id="view-status" hidden>
+        <header class="view__head">
+          <h2>Bridge status</h2>
+          <button class="ghost" type="button" id="status-refresh">Refresh</button>
+        </header>
+        <div class="systems" id="systems"></div>
+        <div class="panel" id="status-contracts"></div>
+      </section>
+
+      <!-- ── Settings ────────────────────────────────────────────────── -->
+      <section class="view" id="view-settings" hidden>
+        <header class="view__head">
+          <h2>Endpoints and keys</h2>
+          <button class="ghost" type="button" id="settings-reset">Restore config.toml</button>
+        </header>
+        <p class="prose">
+          Changes apply to this server until it restarts. Nothing is written back to
+          <code>config.toml</code>. Private keys are shown shortened — leave them as they
+          are to keep the current key.
+        </p>
+        <form id="form-settings"></form>
+        <p class="alert" id="settings-alert" hidden></p>
+      </section>
+
+      <!-- ── History ─────────────────────────────────────────────────── -->
+      <section class="view" id="view-history" hidden>
+        <header class="view__head">
+          <h2>Recent transfers</h2>
+          <button class="ghost" type="button" id="history-refresh">Refresh</button>
+        </header>
+        <div id="history"></div>
       </section>
     </main>
 
-    <script type="module" src="/static/app.js"></script>
+    <script type="module" src="/static/js/app.js"></script>
   </body>
 </html>

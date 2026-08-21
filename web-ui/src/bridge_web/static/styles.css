@@ -1,126 +1,863 @@
-/* Base shell. The full component set lands with the views in step 6. */
+/* Bridge Console
+ *
+ * A mid-graphite console, not an inky one: dark enough that the two chain hues
+ * stay distinct at small sizes over a long watch, light enough to read as a
+ * surface rather than a void. Chain colour carries *identity*; step state is
+ * carried by weight and light. Red appears in exactly one situation — failure.
+ *
+ * Type is mono-first. The content is hashes, heights and timers, so the
+ * monospace is the primary voice and the sans is demoted to prose.
+ */
 
 :root {
-  --bg: #f6f7f9;
-  --surface: #ffffff;
-  --border: #dfe3e8;
-  --text: #1a1d21;
-  --muted: #5c6570;
-  --accent: #0582ca;
-  --ok: #1a7f4b;
-  --warn: #b26a00;
-  --err: #c0392b;
-  --radius: 10px;
+  /* Surface ladder — each rung a clear step up from the last, so elevation
+     reads without needing borders to do all the work. */
+  --void: #1c222a;
+  --deck: #252c36;
+  --deck-high: #2f3742;
+  --rail: #3e4854;
+  --rail-soft: #333b46;
+
+  --ink: #eff3f8;
+  --ink-dim: #b3becc;
+  --ink-faint: #8593a4;
+
+  /* Chain identity, nudged up in luminance to hold their own on the lighter
+     ground. */
+  --nimiq: #f0bc4a;
+  --relay: #6fbfbc;
+  --polygon: #a284fa;
+
+  /* The only alarm colour in the system. */
+  --alarm: #ef8285;
+
+  --mono: ui-monospace, "SF Mono", SFMono-Regular, "JetBrains Mono", Menlo, Consolas, monospace;
+  --sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+
+  --step: 0.5rem;
+  --radius: 6px;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #14171a;
-    --surface: #1c2024;
-    --border: #2c3238;
-    --text: #e8eaed;
-    --muted: #9aa4af;
-    --accent: #3aa9e8;
-    --ok: #4ac07d;
-    --warn: #e0a33c;
-    --err: #e26e60;
-  }
-}
-
-* {
+*,
+*::before,
+*::after {
   box-sizing: border-box;
 }
 
 body {
   margin: 0;
-  background: var(--bg);
-  color: var(--text);
-  font: 15px/1.55 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  background: var(--void);
+  color: var(--ink);
+  font: 400 14px/1.5 var(--mono);
+  -webkit-font-smoothing: antialiased;
 }
 
-.topbar {
+:focus-visible {
+  outline: 2px solid var(--relay);
+  outline-offset: 2px;
+}
+
+/* ── Masthead ─────────────────────────────────────────────────────── */
+
+.masthead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 1rem 1.5rem;
+  padding: 1rem 1.5rem;
+  border-bottom: 1px solid var(--rail);
+}
+
+.masthead__mark {
   display: flex;
   align-items: center;
-  gap: 0.75rem;
-  padding: 0.9rem 1.25rem;
-  border-bottom: 1px solid var(--border);
-  background: var(--surface);
-}
-
-.topbar h1 {
+  gap: 0.6rem;
   margin: 0;
-  font-size: 1.05rem;
+  font-size: 15px;
   font-weight: 600;
+  letter-spacing: -0.01em;
 }
 
-.badge {
+/* The span: one bar crossing from one chain's colour to the other. */
+.masthead__glyph {
+  width: 26px;
+  height: 3px;
+  border-radius: 2px;
+  background: linear-gradient(90deg, var(--nimiq), var(--polygon));
+}
+
+.health {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 1.25rem;
   margin-left: auto;
-  padding: 0.15rem 0.6rem;
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ink-faint);
+}
+
+.health__node {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.health__dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--ink-faint);
+  box-shadow: 0 0 0 3px transparent;
+  transition: background 160ms, box-shadow 160ms;
+}
+
+.health__node[data-up="true"][data-chain="nimiq"] .health__dot {
+  background: var(--nimiq);
+  box-shadow: 0 0 0 3px color-mix(in oklab, var(--nimiq) 16%, transparent);
+}
+.health__node[data-up="true"][data-chain="relay"] .health__dot {
+  background: var(--relay);
+  box-shadow: 0 0 0 3px color-mix(in oklab, var(--relay) 16%, transparent);
+}
+.health__node[data-up="true"][data-chain="polygon"] .health__dot {
+  background: var(--polygon);
+  box-shadow: 0 0 0 3px color-mix(in oklab, var(--polygon) 16%, transparent);
+}
+.health__node[data-up="false"] .health__dot {
+  background: var(--alarm);
+}
+
+.health__value {
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0;
+  color: var(--ink-dim);
+}
+
+.health__lag {
+  padding: 0.15rem 0.5rem;
+  border: 1px solid color-mix(in oklab, var(--alarm) 45%, transparent);
   border-radius: 999px;
-  font-size: 0.8rem;
-  font-weight: 500;
-  border: 1px solid var(--border);
-  color: var(--muted);
+  color: var(--alarm);
+  letter-spacing: 0.04em;
 }
 
-.badge[data-state="ok"] {
-  color: var(--ok);
-  border-color: currentColor;
+/* ── Tabs ─────────────────────────────────────────────────────────── */
+
+.tabs {
+  display: flex;
+  gap: 0.25rem;
+  padding: 0 1.5rem;
+  border-bottom: 1px solid var(--rail);
 }
 
-.badge[data-state="error"] {
-  color: var(--err);
-  border-color: currentColor;
+.tab {
+  appearance: none;
+  border: 0;
+  background: none;
+  padding: 0.7rem 0.9rem;
+  margin-bottom: -1px;
+  border-bottom: 2px solid transparent;
+  color: var(--ink-faint);
+  font: inherit;
+  font-size: 12px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+
+.tab:hover {
+  color: var(--ink-dim);
+}
+
+.tab[aria-current="page"] {
+  color: var(--ink);
+  border-bottom-color: var(--ink);
 }
 
 main {
   max-width: 62rem;
   margin: 0 auto;
-  padding: 1.25rem;
+  padding: 1.75rem 1.5rem 4rem;
 }
 
-.card {
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  padding: 1.1rem 1.25rem;
+.view__head {
+  display: flex;
+  align-items: baseline;
+  gap: 1rem;
+  margin-bottom: 1.25rem;
 }
 
-.card h2 {
-  margin: 0 0 0.5rem;
-  font-size: 0.95rem;
+.view__head h2 {
+  margin: 0;
+  font-size: 13px;
   font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ink-dim);
 }
 
-.card p {
-  margin: 0 0 0.9rem;
-  color: var(--muted);
+.prose {
+  max-width: 46rem;
+  margin: 0 0 1.5rem;
+  font-family: var(--sans);
+  font-size: 13.5px;
+  line-height: 1.65;
+  color: var(--ink-dim);
 }
 
 code {
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 0.9em;
-  background: var(--bg);
-  border: 1px solid var(--border);
-  border-radius: 4px;
-  padding: 0.05em 0.35em;
+  font-family: var(--mono);
+  font-size: 0.92em;
+  color: var(--ink);
 }
 
-/* Key/value grid used for status readouts. */
+/* ── Direction forms ──────────────────────────────────────────────── */
+
+.directions {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(19rem, 1fr));
+  gap: 1rem;
+}
+
+.direction {
+  padding: 1.1rem;
+  border: 1px solid var(--rail);
+  border-radius: var(--radius);
+  background: var(--deck);
+}
+
+.direction__head {
+  margin-bottom: 1rem;
+}
+
+.direction__route {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.direction__route b[data-chain="nimiq"] {
+  color: var(--nimiq);
+}
+.direction__route b[data-chain="polygon"] {
+  color: var(--polygon);
+}
+
+.direction__arrow {
+  color: var(--ink-faint);
+}
+
+.direction__gloss {
+  margin: 0.3rem 0 0;
+  font-family: var(--sans);
+  font-size: 13px;
+  color: var(--ink-faint);
+}
+
+.field {
+  display: block;
+  margin-bottom: 0.85rem;
+}
+
+.field__label {
+  display: flex;
+  justify-content: space-between;
+  margin-bottom: 0.35rem;
+  font-size: 11px;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: var(--ink-faint);
+}
+
+.field__label em {
+  font-style: normal;
+  color: var(--ink-faint);
+}
+
+.field input {
+  width: 100%;
+  padding: 0.55rem 0.65rem;
+  border: 1px solid var(--rail);
+  border-radius: 4px;
+  background: var(--void);
+  color: var(--ink);
+  font: inherit;
+}
+
+.field input:focus {
+  border-color: var(--relay);
+  outline: none;
+}
+
+.field input[aria-invalid="true"] {
+  border-color: var(--alarm);
+}
+
+.field__note {
+  min-height: 1.2em;
+  margin: -0.4rem 0 0.8rem;
+  font-size: 11.5px;
+  color: var(--alarm);
+}
+
+.go {
+  width: 100%;
+  padding: 0.6rem;
+  border: 1px solid var(--rail);
+  border-radius: 4px;
+  background: var(--deck-high);
+  color: var(--ink);
+  font: inherit;
+  font-size: 12px;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  cursor: pointer;
+  transition: border-color 140ms, background 140ms;
+}
+
+.go:hover:not(:disabled) {
+  border-color: var(--ink-faint);
+  background: var(--rail-soft);
+}
+
+.go:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.alert {
+  margin: 1rem 0 0;
+  padding: 0.7rem 0.85rem;
+  border: 1px solid color-mix(in oklab, var(--alarm) 45%, transparent);
+  border-radius: 4px;
+  background: color-mix(in oklab, var(--alarm) 8%, transparent);
+  color: var(--alarm);
+  font-size: 12.5px;
+}
+
+.alert[data-tone="ok"] {
+  border-color: var(--rail);
+  background: var(--deck);
+  color: var(--ink-dim);
+}
+
+.empty {
+  margin: 2.5rem 0 0;
+  padding: 2rem;
+  border: 1px dashed var(--rail);
+  border-radius: var(--radius);
+  text-align: center;
+  font-family: var(--sans);
+  font-size: 13.5px;
+  color: var(--ink-faint);
+}
+
+/* ── Run header ───────────────────────────────────────────────────── */
+
+.run {
+  margin-top: 2rem;
+}
+
+.run__head {
+  display: flex;
+  align-items: center;
+  gap: 0.9rem;
+  padding-bottom: 0.9rem;
+}
+
+.run__eyebrow {
+  font-size: 11px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--ink-faint);
+}
+
+.run__state {
+  font-size: 12px;
+  letter-spacing: 0.04em;
+  color: var(--ink-dim);
+}
+
+.run__state[data-state="failed"],
+.run__state[data-state="cancelled"] {
+  color: var(--alarm);
+}
+
+.run__elapsed {
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+  font-size: 13px;
+  color: var(--ink-dim);
+}
+
+.run__cancel {
+  padding: 0.3rem 0.7rem;
+  border: 1px solid var(--rail);
+  border-radius: 4px;
+  background: none;
+  color: var(--ink-dim);
+  font: inherit;
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+
+.run__cancel:hover {
+  border-color: var(--alarm);
+  color: var(--alarm);
+}
+
+/* ── The relay track ──────────────────────────────────────────────── */
+
+.lanes,
+.track {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 0;
+}
+
+.lanes {
+  padding-bottom: 0.6rem;
+  border-bottom: 1px solid var(--rail-soft);
+  font-size: 10.5px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  text-align: center;
+}
+
+.lanes span[data-chain="nimiq"] {
+  color: color-mix(in oklab, var(--nimiq) 65%, var(--ink-faint));
+}
+.lanes span[data-chain="relay"] {
+  color: color-mix(in oklab, var(--relay) 65%, var(--ink-faint));
+}
+.lanes span[data-chain="polygon"] {
+  color: color-mix(in oklab, var(--polygon) 65%, var(--ink-faint));
+}
+
+.track {
+  margin: 0;
+  padding: 1rem 0 0;
+  list-style: none;
+}
+
+/* Diagonal handoffs. The stroke gradients between the two chains' colours,
+   so a crossing reads as a crossing. */
+.gap {
+  grid-column: 1 / -1;
+  height: 26px;
+}
+
+.gap svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.step {
+  grid-column: var(--col);
+  --chain: var(--ink-faint);
+}
+
+.step[data-chain="nimiq"] {
+  --chain: var(--nimiq);
+}
+.step[data-chain="relay"],
+.step[data-chain="local"] {
+  --chain: var(--relay);
+}
+.step[data-chain="polygon"] {
+  --chain: var(--polygon);
+}
+
+.step__card {
+  position: relative;
+  overflow: hidden;
+  padding: 0.7rem 0.8rem;
+  border: 1px solid var(--rail);
+  border-left: 2px solid var(--rail);
+  border-radius: 4px;
+  background: var(--deck);
+  transition: border-color 200ms, background 200ms, opacity 200ms;
+}
+
+/* State is weight and light, never a new hue. */
+.step[data-state="pending"] .step__card {
+  opacity: 0.5;
+  background: var(--void);
+}
+
+.step[data-state="done"] .step__card {
+  border-left-color: color-mix(in oklab, var(--chain) 60%, transparent);
+}
+
+.step[data-state="active"] .step__card {
+  border-color: color-mix(in oklab, var(--chain) 45%, var(--rail));
+  border-left-color: var(--chain);
+  background: color-mix(in oklab, var(--chain) 9%, var(--deck-high));
+  animation: breathe 2.6s ease-in-out infinite;
+}
+
+.step[data-state="failed"] .step__card {
+  border-color: color-mix(in oklab, var(--alarm) 55%, transparent);
+  border-left-color: var(--alarm);
+}
+
+/* During a 25-minute wait nothing else on the page moves. This is how the
+   console says it is still alive. */
+@keyframes breathe {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 color-mix(in oklab, var(--chain) 32%, transparent);
+  }
+  50% {
+    box-shadow: 0 0 0 5px color-mix(in oklab, var(--chain) 7%, transparent);
+  }
+}
+
+.step__top {
+  display: flex;
+  align-items: baseline;
+  gap: 0.55rem;
+}
+
+.step__index {
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  color: var(--chain);
+  opacity: 0.7;
+}
+
+.step__label {
+  margin: 0;
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1.35;
+  color: var(--ink);
+}
+
+.step[data-state="pending"] .step__label {
+  color: var(--ink-dim);
+}
+
+.step__timer {
+  margin-left: auto;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-faint);
+}
+
+.step__timer[data-over="true"] {
+  color: var(--alarm);
+}
+
+.step__data {
+  margin: 0.55rem 0 0;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 0.2rem 0.6rem;
+  font-size: 11px;
+}
+
+.step__data dt {
+  color: var(--ink-faint);
+}
+
+.step__data dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+  color: var(--ink-dim);
+}
+
+.step__data a {
+  color: var(--chain);
+  text-decoration-color: color-mix(in oklab, var(--chain) 40%, transparent);
+  text-underline-offset: 2px;
+}
+
+.copy {
+  appearance: none;
+  border: 0;
+  padding: 0 0 0 0.35rem;
+  background: none;
+  color: var(--ink-faint);
+  font: inherit;
+  font-size: 10px;
+  cursor: pointer;
+}
+
+.copy:hover {
+  color: var(--ink);
+}
+
+/* The patience meter: elapsed against the step's budget. Not a claim about
+   how much work is done — we cannot know that — just how much of the
+   allowed time has gone. */
+.step__budget {
+  position: absolute;
+  inset: auto 0 0 0;
+  height: 2px;
+  background: var(--rail-soft);
+}
+
+.step__budget i {
+  display: block;
+  height: 100%;
+  width: 0;
+  background: var(--chain);
+  transition: width 900ms linear;
+}
+
+.step__budget[data-over="true"] i {
+  background: var(--alarm);
+}
+
+.step__log {
+  margin-top: 0.55rem;
+  border-top: 1px solid var(--rail-soft);
+  padding-top: 0.4rem;
+}
+
+.step__log summary {
+  font-size: 10.5px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--ink-faint);
+  cursor: pointer;
+}
+
+.step__log summary::marker {
+  color: var(--ink-faint);
+}
+
+.step__lines {
+  max-height: 13rem;
+  overflow-y: auto;
+  margin-top: 0.4rem;
+  font-size: 10.5px;
+  line-height: 1.55;
+  color: var(--ink-faint);
+}
+
+/* One entry, one block. The gap separates entries; the hanging indent keeps a
+   wrapped message visibly part of the entry above it rather than reading as a
+   new one. */
+.step__lines p {
+  margin: 0 0 0.5rem;
+  padding-left: 0.8rem;
+  text-indent: -0.8rem;
+  overflow-wrap: anywhere;
+}
+
+.step__lines p:last-child {
+  margin-bottom: 0;
+}
+
+.step__lines p[data-level="WARNING"] {
+  color: color-mix(in oklab, var(--nimiq) 70%, var(--ink-dim));
+}
+
+.step__lines p[data-level="ERROR"] {
+  color: var(--alarm);
+}
+
+/* ── Status ───────────────────────────────────────────────────────── */
+
+.systems {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr));
+  gap: 1rem;
+  margin-bottom: 1rem;
+}
+
+.system {
+  padding: 0.9rem 1rem;
+  border: 1px solid var(--rail);
+  border-top: 2px solid var(--chain, var(--rail));
+  border-radius: var(--radius);
+  background: var(--deck);
+}
+
+.system[data-chain="nimiq"] {
+  --chain: var(--nimiq);
+}
+.system[data-chain="relay"] {
+  --chain: var(--relay);
+}
+.system[data-chain="polygon"] {
+  --chain: var(--polygon);
+}
+
+.system[data-up="false"] {
+  --chain: var(--alarm);
+}
+
+.system__name {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  margin: 0 0 0.7rem;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--chain);
+}
+
+.system__state {
+  font-size: 10px;
+  letter-spacing: 0.06em;
+  color: var(--ink-faint);
+}
+
+.panel {
+  padding: 0.9rem 1rem;
+  border: 1px solid var(--rail);
+  border-radius: var(--radius);
+  background: var(--deck);
+}
+
 .kv {
   display: grid;
-  grid-template-columns: minmax(8rem, max-content) 1fr;
-  gap: 0.3rem 1rem;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 0.3rem 0.8rem;
   margin: 0;
-  font-size: 0.9rem;
+  font-size: 11.5px;
 }
 
 .kv dt {
-  color: var(--muted);
+  color: var(--ink-faint);
 }
 
 .kv dd {
   margin: 0;
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   overflow-wrap: anywhere;
+  color: var(--ink-dim);
+  font-variant-numeric: tabular-nums;
+}
+
+.kv dd[data-tone="alarm"] {
+  color: var(--alarm);
+}
+
+.panel__title {
+  margin: 0 0 0.7rem;
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ink-faint);
+}
+
+/* ── Settings ─────────────────────────────────────────────────────── */
+
+.settings__group {
+  margin-bottom: 1.25rem;
+  padding: 1rem;
+  border: 1px solid var(--rail);
+  border-radius: var(--radius);
+  background: var(--deck);
+}
+
+.settings__legend {
+  margin: 0 0 0.85rem;
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ink-faint);
+}
+
+.settings__grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(17rem, 1fr));
+  gap: 0.85rem;
+}
+
+.badge {
+  margin-left: 0.4rem;
+  padding: 0.05rem 0.35rem;
+  border: 1px solid var(--rail);
+  border-radius: 3px;
+  font-size: 9px;
+  letter-spacing: 0.06em;
+  color: var(--relay);
+}
+
+/* ── History ──────────────────────────────────────────────────────── */
+
+.op {
+  display: grid;
+  grid-template-columns: auto auto minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: 0.9rem;
+  padding: 0.7rem 0.9rem;
+  border: 1px solid var(--rail);
+  border-left: 2px solid var(--rail);
+  border-radius: 4px;
+  background: var(--deck);
+  margin-bottom: 0.5rem;
+  font-size: 12px;
+}
+
+.op[data-status="succeeded"] {
+  border-left-color: var(--relay);
+}
+.op[data-status="failed"],
+.op[data-status="cancelled"] {
+  border-left-color: var(--alarm);
+}
+.op[data-status="running"] {
+  border-left-color: var(--nimiq);
+}
+
+.op__kind {
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ink-faint);
+}
+
+.op__detail {
+  color: var(--ink-dim);
+  overflow-wrap: anywhere;
+}
+
+.op__when {
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-faint);
+}
+
+/* ── Narrow screens: lanes collapse, chain identity survives in the
+      card's left border and index colour. ──────────────────────────── */
+
+@media (max-width: 44rem) {
+  .lanes {
+    display: none;
+  }
+
+  .track {
+    grid-template-columns: 1fr;
+  }
+
+  .step {
+    grid-column: 1;
+  }
+
+  .gap {
+    height: 14px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition-duration: 1ms !important;
+  }
 }

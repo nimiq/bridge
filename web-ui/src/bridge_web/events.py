@@ -27,6 +27,29 @@ DONE = "done"
 ERROR = "error"
 
 
+def jsonable(value: Any) -> Any:
+    """Coerce a value from ``bridge_tool`` into something ``json.dumps`` accepts.
+
+    The library hands back web3 types that are not JSON-serializable — the burn
+    result carries ``raw_transaction`` as ``HexBytes``, and receipts arrive as
+    ``AttributeDict``. Both are subclasses of ``bytes``/``dict``, so they are
+    caught here rather than at each output site; missing one would break the SSE
+    stream, ``/api/jobs/{id}`` and ``/api/history`` all at once.
+
+    Bytes become ``0x``-prefixed hex, matching how hashes are rendered elsewhere.
+    Anything unrecognised degrades to ``str`` rather than raising.
+    """
+    if value is None or isinstance(value, (str, int, float, bool)):
+        return value
+    if isinstance(value, (bytes, bytearray, memoryview)):
+        return "0x" + bytes(value).hex()
+    if isinstance(value, dict):
+        return {str(key): jsonable(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple, set, frozenset)):
+        return [jsonable(item) for item in value]
+    return str(value)
+
+
 @dataclass(frozen=True)
 class Event:
     """One entry in a job's stream."""
@@ -64,14 +87,19 @@ class EventBus:
             return len(self._events)
 
     def publish(self, type: str, data: dict[str, Any] | None = None) -> Event:
-        """Append an event and wake any waiters. Safe to call from any thread."""
+        """Append an event and wake any waiters. Safe to call from any thread.
+
+        Payloads are coerced to JSON-safe values here, so an event can never
+        reach a consumer that cannot serialize it.
+        """
+        payload = jsonable(data or {})
         with self._lock:
             if self._closed:
                 # A late publish (e.g. a straggling log record) is dropped rather
                 # than corrupting a stream consumers have already been told ended.
                 logger.debug("Dropping %s event published after close", type)
-                return Event(seq=-1, type=type, data=data or {}, ts=time.time())
-            event = Event(seq=len(self._events), type=type, data=data or {}, ts=time.time())
+                return Event(seq=-1, type=type, data=payload, ts=time.time())
+            event = Event(seq=len(self._events), type=type, data=payload, ts=time.time())
             self._events.append(event)
             waiters = list(self._waiters)
 

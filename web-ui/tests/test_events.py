@@ -1,11 +1,56 @@
 """Tests for the per-job event stream."""
 
 import asyncio
+import json
 import threading
 
 import pytest
+from hexbytes import HexBytes
 
-from bridge_web.events import DONE, LOG, STEP, EventBus
+from bridge_web.events import DONE, LOG, STEP, EventBus, jsonable
+
+
+def test_jsonable_passes_through_plain_values():
+    assert jsonable({"a": 1, "b": "x", "c": 1.5, "d": True, "e": None}) == {
+        "a": 1,
+        "b": "x",
+        "c": 1.5,
+        "d": True,
+        "e": None,
+    }
+
+
+def test_jsonable_renders_bytes_as_prefixed_hex():
+    # The burn result carries `raw_transaction` as HexBytes, which json.dumps
+    # refuses — this is what broke the SSE stream on a real burn.
+    assert jsonable(HexBytes(b"\x12\x34")) == "0x1234"
+    assert jsonable(b"\xab\xcd") == "0xabcd"
+    assert jsonable(bytearray(b"\x01")) == "0x01"
+
+
+def test_jsonable_recurses_into_containers():
+    payload = {"tx": {"raw": HexBytes(b"\xaa")}, "proof": [HexBytes(b"\xbb"), b"\xcc"]}
+
+    assert jsonable(payload) == {"tx": {"raw": "0xaa"}, "proof": ["0xbb", "0xcc"]}
+
+
+def test_jsonable_degrades_unknown_types_to_string():
+    class Opaque:
+        def __str__(self):
+            return "opaque"
+
+    assert jsonable(Opaque()) == "opaque"
+
+
+def test_published_events_are_always_serializable():
+    bus = EventBus()
+
+    event = bus.publish(DONE, {"result": {"raw_transaction": HexBytes(b"\xde\xad\xbe\xef")}})
+
+    # Must not raise; this is the regression guard for the live failure.
+    encoded = json.dumps(event.to_json())
+    assert "0xdeadbeef" in encoded
+    assert bus.snapshot()[0].data["result"]["raw_transaction"] == "0xdeadbeef"
 
 
 def test_events_are_numbered_in_order():

@@ -186,8 +186,13 @@ async def handle_cancel_job(request: web.Request) -> web.Response:
 
 
 def _format_sse(event: Event) -> bytes:
-    """One server-sent event. ``id:`` lets a reconnect resume precisely."""
-    payload = json.dumps(event.to_json())
+    """One server-sent event. ``id:`` lets a reconnect resume precisely.
+
+    Payloads are already coerced by :func:`bridge_web.events.jsonable`; the
+    ``default`` here is a backstop, because raising mid-stream would kill the
+    connection and leave the transfer unwatchable for the rest of its run.
+    """
+    payload = json.dumps(event.to_json(), default=str)
     return f"id: {event.seq}\nevent: {event.type}\ndata: {payload}\n\n".encode()
 
 

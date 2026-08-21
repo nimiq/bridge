@@ -1,6 +1,7 @@
 """Tests for the job runner, its single-flight rule, and progress streaming."""
 
 import asyncio
+import json
 import logging
 
 import pytest
@@ -61,6 +62,21 @@ async def test_a_successful_job_reports_done(runner):
     assert job.finished_at is not None
     terminal = [e for e in job.bus.snapshot() if e.type == DONE]
     assert len(terminal) == 1
+
+
+async def test_a_result_with_web3_types_stays_serializable(runner):
+    """The burn result carries HexBytes; to_json() feeds /api/jobs and /api/history."""
+    from hexbytes import HexBytes
+
+    async def flow(job, config):
+        return {"polygon_tx_hash": "0xabc", "raw_transaction": HexBytes(b"\xde\xad")}
+
+    _install_flow(runner, flow)
+    job = runner.submit("burn", {}, config=None)
+    await _await_completion(runner, job)
+
+    assert job.result["raw_transaction"] == "0xdead"
+    json.dumps(job.to_json())  # must not raise
 
 
 async def test_a_failing_job_reports_the_error(runner):

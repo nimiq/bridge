@@ -50,7 +50,7 @@ where = ["src"]
 # Static assets live inside the package so they resolve from a built wheel too,
 # not only from an editable install.
 [tool.setuptools.package-data]
-bridge_web = ["static/*"]
+bridge_web = ["static/*", "static/js/*"]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"

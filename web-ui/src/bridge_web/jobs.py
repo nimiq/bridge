@@ -25,7 +25,7 @@ from typing import Any
 from bridge_tool.config import BridgeConfig
 from bridge_tool.orchestrator import BridgeOrchestrator
 
-from bridge_web.events import DONE, ERROR, STEP, EventBus
+from bridge_web.events import DONE, ERROR, STEP, EventBus, jsonable
 from bridge_web.progress import PLANS, StepTracker, capture_bridge_tool_output
 
 logger = logging.getLogger(__name__)
@@ -234,9 +234,12 @@ class JobRunner:
         try:
             with capture_bridge_tool_output(job.bus, job.tracker):
                 result = await self._execute(job, config)
-            job.result = result
+            # Coerced here too, not just on the bus: `to_json()` feeds
+            # /api/jobs/{id} and /api/history, which would otherwise hit the same
+            # unserializable values.
+            job.result = jsonable(result)
             job.status = SUCCEEDED
-            job.bus.publish(DONE, {"result": result})
+            job.bus.publish(DONE, {"result": job.result})
             logger.info("Job %s completed", job.id)
 
         except asyncio.CancelledError:
