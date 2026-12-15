@@ -60,7 +60,9 @@ def push(request, monkeypatch):
         config.network_id = "testnet"
         client = NimiqClient(config)
         client.ws = socket = Socket(**answer)
-        monkeypatch.setattr("bridge_tool.nimiq_rpc_wallet_ws.websockets.connect", lambda _: socket)
+        monkeypatch.setattr(
+            "bridge_tool.nimiq_rpc_wallet_ws.websockets.connect", lambda _, **options: socket
+        )
         return await getattr(client, request.param)(TX), socket.requests
 
     return _push

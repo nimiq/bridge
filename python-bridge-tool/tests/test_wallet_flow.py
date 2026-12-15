@@ -17,7 +17,7 @@ from bridge_tool.evm_mint import OracleState
 from bridge_tool.mint_tx_builder import build_lock_recipient_data, build_signed_lock_transaction
 from bridge_tool.nimiq_rpc_wallet_ws import NimiqWalletRPCError
 from bridge_tool.orchestrator import BridgeOrchestrator
-from bridge_tool.wallet_flow import NotReadyError, SentBurn, WalletFlow
+from bridge_tool.wallet_flow import NonceError, NotReadyError, SentBurn, WalletFlow
 
 from . import test_burn_flow as burns
 from . import test_lock_flow as locks
@@ -152,16 +152,45 @@ class TestPrepareLock:
 
 
 class TestSend:
+    def signed(self, bridge=locks.NIMIQ_BRIDGE, nonce=1) -> tuple[bytes, bytes, bytes]:
+        data = bytes.fromhex(lock_tx(nonce)["recipientData"])
+        return build_signed_lock_transaction(VECTOR_SENDER_KEY, bridge, data, 7, 0, 1, 5)
+
     def lock(self, bridge=locks.NIMIQ_BRIDGE) -> bytes:
-        data = bytes.fromhex(lock_tx()["recipientData"])
-        return build_signed_lock_transaction(VECTOR_SENDER_KEY, bridge, data, 1, 0, 1, 5)[0]
+        return self.signed(bridge)[0]
+
+    def test_reads_back_what_was_signed(self, flow):
+        raw, tx_hash_, sender = self.signed(nonce=3)
+        lock = flow.read_lock(raw)
+        assert (lock.tx_hash, lock.sender) == (tx_hash_.hex(), bytes_to_nimiq_address(sender))
+        assert (lock.nonce, lock.value_luna, lock.destination) == (3, 7, locks.DESTINATION)
+
+    async def test_takes_only_what_the_sender_signed(self, flow):
+        raw = self.lock()
+        for position in (5, 60, 110, 112, 130, len(raw) - 1):  # sender, data, value, ..., signature
+            forged = bytearray(raw)
+            forged[position] ^= 1
+            with pytest.raises(BridgeOrchestratorError, match="not signed|not a lock"):
+                await flow.send_lock(bytes(forged))
+        assert flow.nimiq_client.rpc_wallet.pushed == []
+
+    @pytest.mark.parametrize("consumed", [1, 2])
+    async def test_does_not_send_a_lock_whose_number_is_used(self, flow, consumed):
+        flow.evm_client.nonces[locks.DESTINATION.lower()] = consumed
+        with pytest.raises(NonceError, match="could never be minted"):
+            await flow.send_lock(self.lock())
+        assert flow.nimiq_client.rpc_wallet.pushed == []
+
+    async def test_does_not_send_a_lock_ahead_of_its_turn(self, flow):
+        with pytest.raises(NonceError, match="number 2, but the next one to mint is 1"):
+            await flow.send_lock(self.signed(nonce=2)[0])
 
     async def test_pushes_a_lock(self, flow):
-        assert await flow.send_lock(self.lock()) == "aa" * 32
+        assert await flow.send_lock(self.lock()) == self.signed()[1].hex()
         assert flow.nimiq_client.rpc_wallet.pushed == [self.lock().hex()]
 
     async def test_is_no_relay_for_other_transactions(self, flow):
-        for raw in (self.lock(b"\x99" * 20), b"", b"\x00" * 138):
+        for raw in (self.lock(b"\x99" * 20), b"", b"\x00" * 138, self.lock()[:80]):
             with pytest.raises(BridgeOrchestratorError, match="not a lock"):
                 await flow.send_lock(raw)
         with pytest.raises(BridgeOrchestratorError, match="not a release"):
@@ -183,7 +212,7 @@ class TestSend:
 
         flow.nimiq_client.rpc_wallet.push_transaction = push
         if raised is None:
-            assert await flow.send_lock(self.lock()) == ""
+            assert await flow.send_lock(self.lock()) == self.signed()[1].hex()
             return
         with pytest.raises(raised) as caught:
             await flow.send_lock(self.lock())

@@ -92,6 +92,20 @@ def sign_transaction(tx_data: bytes, private_key_hex: str) -> tuple:
     return public_key_bytes, signature
 
 
+def is_signed_by(address: bytes, content: bytes, public_key: bytes, signature: bytes) -> bool:
+    """Whether `signature` is that of the basic account `address` on `content`."""
+    from cryptography.exceptions import InvalidSignature
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+
+    if public_key_to_address(public_key) != address:
+        return False
+    try:
+        Ed25519PublicKey.from_public_bytes(public_key).verify(signature, content)
+    except (InvalidSignature, ValueError):
+        return False
+    return True
+
+
 def address_to_user_friendly(address_bytes: bytes) -> str:
     """Convert 20-byte address to Nimiq user-friendly format (NQ...).
 

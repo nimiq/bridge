@@ -3,6 +3,7 @@
 Simplified version that works with WebSocket RPC endpoints.
 """
 
+import asyncio
 import json
 import logging
 
@@ -11,6 +12,12 @@ import websockets
 from .nimiq_push import PUSH_METHOD, refusal_of
 
 logger = logging.getLogger(__name__)
+
+#: The node answers pings even when a request hangs, so the connection alone does not tell.
+ANSWER_TIMEOUT_SECONDS = 30.0
+
+#: A list of 500 transactions with long proofs is past the library's default of 1 MiB.
+MAX_ANSWER_BYTES = 32 * 1024 * 1024
 
 
 class NimiqWalletRPCError(Exception):
@@ -744,7 +751,7 @@ class NimiqWalletRPC:
         self.request_id += 1
 
         try:
-            async with websockets.connect(self.rpc_url) as ws:
+            async with websockets.connect(self.rpc_url, max_size=MAX_ANSWER_BYTES) as ws:
                 request = {
                     "jsonrpc": "2.0",
                     "method": method,
@@ -753,7 +760,12 @@ class NimiqWalletRPC:
                 }
 
                 await ws.send(json.dumps(request))
-                response = await ws.recv()
+                try:
+                    response = await asyncio.wait_for(ws.recv(), ANSWER_TIMEOUT_SECONDS)
+                except asyncio.TimeoutError:
+                    raise NimiqWalletRPCError(
+                        f"RPC method '{method}' got no answer in {ANSWER_TIMEOUT_SECONDS:g} s"
+                    ) from None
                 data = json.loads(response)
 
                 if "error" in data:

@@ -21,7 +21,7 @@ from web3.logs import DISCARD
 
 from .address import bytes_to_nimiq_address, nimiq_address_to_bytes, validate_nimiq_address
 from .bridge_monitor_client import BridgeMonitorError, ProofValidationError
-from .bridge_tx_builder import serialize_path
+from .bridge_tx_builder import serialize_path, signature_proof
 from .burn_flow import BurnFlow, ReleaseProof
 from .burn_tree import Burn
 from .conversion import is_luna_amount
@@ -33,8 +33,10 @@ from .errors import (
 )
 from .evm_burn import _hex
 from .lock_flow import LockFlow
+from .mint_tx_builder import serialize_lock_tx_content
 from .nimiq_lock import normalize_tx_hash
 from .nimiq_rpc_wallet_ws import NimiqWalletRPCError
+from .nimiq_transaction import blake2b_hash, is_signed_by
 from .retry import TransientError
 
 logger = logging.getLogger(__name__)
@@ -57,6 +59,10 @@ BURN_PHASES = (
 )
 
 _LOCK_DATA = struct.Struct(">Q20sQ20s")
+# Value, fee, validity start height, network id and flags, which follow the data.
+_LOCK_AMOUNTS = struct.Struct(">QQIBB")
+# A signature proof of one key: its type, the key, an empty Merkle path, the signature.
+_PROOF_SIZE = 1 + 32 + 1 + 64
 _EXTENDED = 1
 _BRIDGE_ACCOUNT = 5
 
@@ -66,6 +72,10 @@ _ALREADY_SENT = ("already in mempool", "already included in chain")
 
 class NotReadyError(BridgeOrchestratorError):
     """The transfer cannot be redeemed yet, or no more. Its state says which."""
+
+
+class NonceError(BridgeOrchestratorError):
+    """The signed lock does not carry its destination's next nonce. Sending it would lose it."""
 
 
 @dataclass(frozen=True)
@@ -132,18 +142,61 @@ class WalletFlow(BurnFlow, LockFlow):
         }
 
     async def send_lock(self, raw_tx: bytes) -> str:
-        """Push a signed lock to the configured bridge. Resending the same bytes is harmless.
+        """Push a signed lock to the configured bridge; returns its hash.
 
-        Raises `TransactionRefusedError` if the node did not take it, and anything else if it may
-        have.
+        Resending the same bytes is harmless, but time may have passed since they were signed, and
+        another lock may have been minted with their nonce. So the nonce is checked here again.
+
+        Raises `NonceError` or `TransactionRefusedError` if it was not sent, and `NimiqClientError`
+        if it may have been.
         """
+        lock = self.read_lock(raw_tx)
+        evm_bridge, _ = self._bridges()
+        consumed = await self.evm_client.get_mint_nonce(evm_bridge, lock.destination)
+        if lock.nonce != consumed + 1:
+            raise NonceError(
+                f"This lock carries the number {lock.nonce}, but the next one to mint is "
+                f"{consumed + 1}. It was not sent, as it could never be minted."
+            )
+        await self._push(raw_tx)
+        return lock.tx_hash
+
+    def read_lock(self, raw_tx: bytes) -> SentLock:
+        """The lock in a transaction that its sender signed, with a single key."""
         _, nimiq_bridge = self._bridges()
+        size = _LOCK_DATA.size
+        data, rest = raw_tx[45 : 45 + size], raw_tx[45 + size :]
         # Extended format, from a basic account, whose sender data is empty.
-        if raw_tx[:1] != bytes([_EXTENDED]) or raw_tx[21:44] != (
-            b"\x00\x00" + nimiq_bridge + bytes([_BRIDGE_ACCOUNT])
+        if (
+            raw_tx[:1] != bytes([_EXTENDED])
+            or raw_tx[21:45] != b"\x00\x00" + nimiq_bridge + bytes([_BRIDGE_ACCOUNT, size])
+            or len(rest) != _LOCK_AMOUNTS.size + 1 + _PROOF_SIZE
         ):
             raise BridgeOrchestratorError("This is not a lock to the configured bridge")
-        return await self._push(raw_tx)
+        sender = raw_tx[1:21]
+        value, fee, start, network_id, flags = _LOCK_AMOUNTS.unpack_from(rest)
+        content = serialize_lock_tx_content(
+            sender, nimiq_bridge, data, value, fee, start, network_id
+        )
+        proof = rest[-_PROOF_SIZE:]
+        public_key, signature = proof[1:33], proof[-64:]
+        if rest[_LOCK_AMOUNTS.size :] != bytes([_PROOF_SIZE]) + signature_proof(
+            public_key, signature
+        ) or not is_signed_by(sender, content, public_key, signature):
+            raise BridgeOrchestratorError("The lock is not signed by its sender")
+        lock = self.parse_lock(
+            {
+                "hash": blake2b_hash(content).hex(),
+                "from": bytes_to_nimiq_address(sender),
+                "to": bytes_to_nimiq_address(nimiq_bridge),
+                "value": value,
+                "recipientData": data.hex(),
+                "blockNumber": 0,
+            }
+        )
+        if lock is None or flags != 0:
+            raise BridgeOrchestratorError("This is not a lock to the configured bridge")
+        return lock
 
     async def lock_state(self, tx_hash: str) -> dict[str, Any]:
         """How far the lock `tx_hash` is: its `phase`, one of `LOCK_PHASES`, and the heights
