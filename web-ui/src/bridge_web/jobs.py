@@ -58,7 +58,8 @@ class UnfinishedTransferError(RuntimeError):
         super().__init__(
             f"An earlier {name} to this address, {transfer['sent_hash']}, is not finished. A new "
             f"one would take the same nonce, and only one of the two could ever be redeemed. "
-            f"Finish that one first: {verb} it, or dismiss it if that was done elsewhere."
+            f"Finish that one first: {verb} it, or dismiss it if that was done elsewhere or the "
+            f"{name} never made it on chain."
         )
 
 

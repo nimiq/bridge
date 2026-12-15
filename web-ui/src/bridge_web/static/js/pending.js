@@ -38,7 +38,7 @@ function dismissButton(transfer) {
   button.addEventListener("click", async () => {
     if (!button.dataset.armed) {
       button.dataset.armed = "true";
-      button.textContent = "It was redeemed elsewhere";
+      button.textContent = "Redeemed elsewhere, or never on chain";
       return;
     }
     try {
