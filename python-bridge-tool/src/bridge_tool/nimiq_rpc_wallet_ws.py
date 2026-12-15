@@ -8,6 +8,8 @@ import logging
 
 import websockets
 
+from .nimiq_push import PUSH_METHOD, refusal_of
+
 logger = logging.getLogger(__name__)
 
 
@@ -232,6 +234,19 @@ class NimiqWalletRPC:
 
         logger.info(f"Transaction sent successfully: {tx_hash}")
         return tx_hash
+
+    async def push_transaction(self, tx_hex: str) -> str:
+        """Put a raw transaction into the node's mempool and broadcast it; returns its hash.
+
+        Raises `TransactionRefusedError` if the node refused it, so that it was not sent.
+        """
+        try:
+            result = await self._call(PUSH_METHOD, [tx_hex.lower().removeprefix("0x")])
+        except NimiqWalletRPCError as e:
+            if refused := refusal_of(e):
+                raise refused from e
+            raise
+        return str(result.get("data", result) if isinstance(result, dict) else result)
 
     async def get_block_number(self) -> int:
         """Get current block number."""

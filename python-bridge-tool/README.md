@@ -72,6 +72,12 @@ is not final, finish it with `mint` instead of locking again.
 node with the history index. A full node prunes a lock's epoch after about a
 day, so a later mint needs a history node.
 
+`lock` and `release` send with the node's `pushTransaction`, which puts the
+transaction into the node's own mempool first: one that cannot succeed, such as
+a lock larger than the balance, is refused with the reason and never sent. Only
+full and history nodes have a mempool. If yours limits its `allowed_methods`,
+add `pushTransaction`.
+
 Where the EVM oracle stores only some macro blocks, `mint` proves a lock against
 the next one it stores. Where it stores only the election blocks, as `deploy`
 makes it on Ethereum and Sepolia, that is the election block that closes the

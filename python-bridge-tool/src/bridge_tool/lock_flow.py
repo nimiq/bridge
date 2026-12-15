@@ -21,13 +21,12 @@ import sys
 import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, NoReturn
 
 import click
 from web3 import Web3
 
 from .address import (
-    bytes_to_nimiq_address,
     eth_address_to_bytes,
     nimiq_address_to_bytes,
     validate_eth_address,
@@ -38,6 +37,7 @@ from .errors import (
     BridgeOrchestratorError,
     EvmClientError,
     NimiqClientError,
+    TransactionRefusedError,
     TransferFailedError,
 )
 from .evm_client import EvmClient, require_bridge_wiring
@@ -312,7 +312,7 @@ class LockFlow:
 
         emit(progress, "lock_send", "start")
         head = await self.nimiq_client.rpc_wallet.get_block_number()
-        tx, tx_hash, sender = build_signed_lock_transaction(
+        tx, tx_hash, _sender = build_signed_lock_transaction(
             sender_private_key_hex=self.config.nimiq_private_key,
             recipient_address=target.nimiq_bridge,
             recipient_data=build_lock_recipient_data(
@@ -326,7 +326,6 @@ class LockFlow:
             validity_start_height=head,
             network_id=target.nimiq_network_id,
         )
-        await self._require_lock_funds(sender, value_luna + fee_luna)
         await self._broadcast_lock(tx, tx_hash.hex(), on_sent)
         logger.info(
             "Lock sent",
@@ -383,28 +382,14 @@ class LockFlow:
             )
         return result
 
-    async def _require_lock_funds(self, sender: bytes, cost: int) -> None:
-        """Refuse a lock that `sender` cannot pay for. The node accepts one, returns its hash and
-        then drops it, so it would look sent and never become final."""
-        address = bytes_to_nimiq_address(sender)
-        try:
-            account = await self.nimiq_client.rpc_wallet.get_account(address)
-            balance = int(account["balance"])
-        except (NimiqWalletRPCError, TransientError, KeyError, TypeError) as e:
-            raise BridgeOrchestratorError(f"Could not read the balance of {address}: {e}") from e
-        if balance < cost:
-            raise BridgeOrchestratorError(
-                f"{address} holds {balance} luna, but the lock costs {cost}"
-            )
-
     async def _broadcast_lock(
         self, raw_tx: bytes, tx_hash: str, on_sent: Callable[[str], None] | None
     ) -> None:
         """Send the signed lock, resending the same bytes if the connection fails.
 
         A refusal of the first attempt means the lock was not sent. After a lost connection the
-        node may already hold it, so a refusal then is only logged, and a node that stays out of
-        reach leaves the lock possibly sent.
+        node may already hold it, so a refusal then is only logged. A node that stays out of
+        reach, or fails after its mempool took the lock, leaves the lock possibly sent.
         """
         maybe_sent = False
         for attempt in range(1, _BROADCAST_ATTEMPTS + 1):
@@ -417,26 +402,39 @@ class LockFlow:
                 with contextlib.suppress(NimiqClientError):
                     await self.nimiq_client.connect()
                 continue
-            except NimiqClientError as e:
+            except TransactionRefusedError as e:
                 if not maybe_sent:
                     raise BridgeOrchestratorError(f"The Nimiq node refused the lock: {e}") from e
                 logger.warning(f"The node refused the resent lock, which it may already hold: {e}")
                 break
+            except NimiqClientError as e:
+                self._lock_maybe_sent(tx_hash, on_sent, f"The Nimiq node failed to send it: {e}", e)
             if sent != tx_hash:
                 raise BridgeOrchestratorError(
                     f"The Nimiq node reported transaction {sent} for lock {tx_hash}"
                 )
             break
         else:
-            if on_sent:
-                on_sent(tx_hash)
-            raise BridgeOrchestratorError(
-                "Could not reach the Nimiq node to broadcast the lock, which may still have been "
-                "sent. Do not lock again: a new lock would carry the same nonce. Once it is "
-                "included, mint it with `mint` and its hash."
+            self._lock_maybe_sent(
+                tx_hash, on_sent, "Could not reach the Nimiq node to broadcast it"
             )
         if on_sent:
             on_sent(tx_hash)
+
+    @staticmethod
+    def _lock_maybe_sent(
+        tx_hash: str,
+        on_sent: Callable[[str], None] | None,
+        reason: str,
+        cause: Exception | None = None,
+    ) -> NoReturn:
+        """Report the hash of a lock whose broadcast failed with an unknown outcome, and raise."""
+        if on_sent:
+            on_sent(tx_hash)
+        raise BridgeOrchestratorError(
+            f"The lock may have been sent. {reason}. Do not lock again: a new lock would carry the "
+            "same nonce. Once it is included, mint it with `mint` and its hash."
+        ) from cause
 
     # ---- mint: prove the lock on the EVM chain --------------------------------------------------------
 

@@ -82,7 +82,7 @@ def build_signed_lock_transaction(
     """Build and sign a lock in the Extended format.
 
     Returns:
-        (tx_bytes, tx_hash, sender_address): the wire format for `sendRawTransaction`, the
+        (tx_bytes, tx_hash, sender_address): the wire format for `pushTransaction`, the
         transaction hash the network will report for it, and the sender's address.
     """
     if not 0 < value_luna < 2**64:

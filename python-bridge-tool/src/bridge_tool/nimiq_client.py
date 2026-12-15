@@ -123,6 +123,8 @@ class NimiqClient(NimiqReleaseMixin, NimiqLockMixin):
             if "error" in response:
                 error = response["error"]
                 error_msg = error.get("message", "Unknown error")
+                if error.get("data"):
+                    error_msg += f" ({error['data']})"
 
                 # Use debug logging for expected "Internal error" when polling
                 if "Internal error" in error_msg and method == "getTransactionByHash":
