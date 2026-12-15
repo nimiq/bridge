@@ -17,7 +17,7 @@ DEFAULT_PORT = 8080
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="bridge-web",
-        description="Web UI for the Polygon-Nimiq bridge tool (status, mint, burn).",
+        description="Web UI for the EVM-Nimiq bridge tool (status, lock, mint, burn, release).",
     )
     parser.add_argument(
         "--config",
@@ -42,6 +42,16 @@ def build_parser() -> argparse.ArgumentParser:
         type=int,
         default=DEFAULT_PORT,
         help=f"Port to listen on (default: {DEFAULT_PORT}).",
+    )
+    parser.add_argument(
+        "--history",
+        type=Path,
+        default=None,
+        metavar="PATH",
+        help=(
+            "File that records what was sent, and with it which transfers are unfinished "
+            "(default: data/history.jsonl next to the web UI's source)."
+        ),
     )
     parser.add_argument(
         "--log-level",
@@ -81,8 +91,11 @@ def main(argv: list[str] | None = None) -> int:
 
     from bridge_tool.config import ConfigurationError
 
+    from bridge_web.history import default_history_path
+
+    history_path = args.history or default_history_path()
     try:
-        app = create_app(config_path=args.config)
+        app = create_app(config_path=args.config, history_path=history_path)
     except ConfigurationError as exc:
         # Fail at startup rather than at the first bridge operation.
         print(f"✗ Configuration error: {exc}", file=sys.stderr)

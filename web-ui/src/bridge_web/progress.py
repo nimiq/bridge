@@ -5,7 +5,7 @@ Two sources feed a job's stream:
 * **Step events** come from ``bridge_tool``'s ``progress=`` callback and give the
   UI its structure — which boundary we are at, and the hashes/heights it resolved.
 * **Log and stdout lines** give liveness *inside* a step. The long waits already
-  emit ``logger.info`` heartbeats ("Oracle at height X, need Y; attempt N/30"),
+  emit ``logger.info`` heartbeats ("EVM oracle at height X, need Y; attempt N/60"),
   so forwarding the logger is cheaper than threading callbacks through every
   client method — and it also catches the bare ``print()`` calls that
   ``bridge_tool`` still makes.
@@ -20,8 +20,8 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from typing import Any, TextIO
 
+from bridge_tool import BURN_STEPS, LOCK_STEPS, MINT_STEPS, RELEASE_STEPS
 from bridge_tool.logging_config import SensitiveDataFilter
-from bridge_tool.orchestrator import BURN_STEPS, MINT_STEPS
 
 from bridge_web.events import LOG, EventBus
 
@@ -31,13 +31,20 @@ BRIDGE_TOOL_LOGGER = "bridge_tool"
 # Which side of the bridge a step is talking to, for the UI.
 LOCAL = "local"
 NIMIQ = "nimiq"
-POLYGON = "polygon"
-RELAYER = "relayer"
+EVM = "evm"
+RELAY = "relay"
+
+#: The kinds of job. A lock and a burn each send the first half of a transfer, and by default go
+#: on to its second half; a mint and a release run that half alone, for an earlier transfer.
+LOCK = "lock"
+MINT = "mint"
+BURN = "burn"
+RELEASE = "release"
 
 
 @dataclass(frozen=True)
 class StepSpec:
-    """UI metadata for one flow boundary."""
+    """UI metadata for one flow boundary. ``{evm}`` in a label stands for the chain's name."""
 
     key: str
     label: str
@@ -45,44 +52,69 @@ class StepSpec:
     #: Worst-case wait, used to set expectations rather than to enforce anything.
     budget_seconds: int | None = None
 
-    def to_json(self) -> dict[str, Any]:
+    def to_json(self, evm_label: str) -> dict[str, Any]:
         return {
             "key": self.key,
-            "label": self.label,
+            "label": self.label.format(evm=evm_label),
             "chain": self.chain,
             "budget_seconds": self.budget_seconds,
         }
 
 
+LOCK_PLAN: tuple[StepSpec, ...] = (
+    StepSpec("lock_check", "Check the destination and that the two bridges match", LOCAL),
+    StepSpec("lock_nonce", "Read the destination's next mint nonce", EVM),
+    StepSpec("lock_send", "Lock the NIM on Nimiq", NIMIQ),
+    StepSpec("lock_final", "Wait for a macro block to finalize the lock", NIMIQ, 600),
+)
+
 MINT_PLAN: tuple[StepSpec, ...] = (
-    StepSpec("validate", "Validate inputs and resolve contracts", LOCAL),
-    StepSpec("build_sign", "Build and sign the Nimiq lock transaction", LOCAL),
-    StepSpec("broadcast_nimiq", "Broadcast the lock to Nimiq", NIMIQ),
-    StepSpec("macro_block", "Wait for macro block finalization", NIMIQ, 600),
-    StepSpec("fetch_proof", "Fetch the keccak256 Merkle proof", NIMIQ),
-    StepSpec("oracle_sync", "Wait for the EVM oracle to ingest the height", POLYGON, 300),
-    StepSpec("polygon_mint", "Mint wNIM on Polygon", POLYGON, 120),
+    StepSpec("mint_check", "Prove the lock and check that this key can mint it", NIMIQ, 600),
+    StepSpec("mint_header", "Wait for the block the {evm} oracle stores next", NIMIQ, 900),
+    StepSpec("mint_oracle", "Wait for the relayer to bring that block to {evm}", RELAY, 600),
+    StepSpec("mint_send", "Mint wNIM on {evm}", EVM, 120),
 )
 
 BURN_PLAN: tuple[StepSpec, ...] = (
-    StepSpec("validate", "Validate the address and amount", LOCAL),
-    StepSpec("bridge_nonce", "Query the next Nimiq bridge nonce", NIMIQ),
-    StepSpec("polygon_burn", "Burn wNIM on Polygon", POLYGON, 120),
-    StepSpec("detect_burn", "Wait for the relayer to detect the burn", RELAYER, 1500),
-    StepSpec("fetch_proof", "Fetch the Merkle proof from the relayer", RELAYER),
-    StepSpec("oracle_sync", "Wait for the Nimiq oracle to chain-in the root", NIMIQ, 60),
-    StepSpec("nimiq_release", "Release NIM on Nimiq", NIMIQ, 300),
+    StepSpec("burn_check", "Check the address and that the two bridges match", LOCAL),
+    StepSpec("burn_nonce", "Read the address's next release nonce", NIMIQ),
+    StepSpec("burn_send", "Burn wNIM on {evm}", EVM),
+    StepSpec("burn_confirm", "Wait for the burn to be mined", EVM, 180),
 )
 
-PLANS: dict[str, tuple[StepSpec, ...]] = {"mint": MINT_PLAN, "burn": BURN_PLAN}
+RELEASE_PLAN: tuple[StepSpec, ...] = (
+    StepSpec("release_proof", "Wait for {evm} finality and the relayer's proof", RELAY, 1500),
+    StepSpec("release_oracle", "Wait for the Nimiq oracle to hold the burn", NIMIQ, 300),
+    StepSpec("release_send", "Release the NIM on Nimiq", NIMIQ),
+    StepSpec("release_confirm", "Wait for the release to be included", NIMIQ, 300),
+)
+
+PLANS: dict[str, tuple[StepSpec, ...]] = {
+    LOCK: LOCK_PLAN,
+    MINT: MINT_PLAN,
+    BURN: BURN_PLAN,
+    RELEASE: RELEASE_PLAN,
+}
+
+#: The second half each first half can go on to.
+REDEEMED_BY: dict[str, str] = {LOCK: MINT, BURN: RELEASE}
 
 # Guard against drift: the UI's step list must match what the flows actually emit.
-assert (
-    tuple(spec.key for spec in MINT_PLAN) == MINT_STEPS
-), "MINT_PLAN is out of sync with bridge_tool"
-assert (
-    tuple(spec.key for spec in BURN_PLAN) == BURN_STEPS
-), "BURN_PLAN is out of sync with bridge_tool"
+for _plan, _steps in (
+    (LOCK_PLAN, LOCK_STEPS),
+    (MINT_PLAN, MINT_STEPS),
+    (BURN_PLAN, BURN_STEPS),
+    (RELEASE_PLAN, RELEASE_STEPS),
+):
+    assert tuple(spec.key for spec in _plan) == _steps, f"out of sync with bridge_tool: {_steps}"
+
+
+def job_plan(kind: str, params: dict[str, Any]) -> tuple[StepSpec, ...]:
+    """The steps a job goes through: both halves' when it redeems what it sends."""
+    plan = PLANS[kind]
+    if kind in REDEEMED_BY and params.get("redeem", True):
+        plan += PLANS[REDEEMED_BY[kind]]
+    return plan
 
 
 class StepTracker:
@@ -136,9 +168,8 @@ class BusLogHandler(logging.Handler):
 class StdoutTee:
     """A ``sys.stdout`` stand-in that republishes lines as log events.
 
-    ``bridge_tool`` still prints the Nimiq bridge transaction hash and a wall of
-    burn-flow debug with bare ``print()``. Those would otherwise be invisible to
-    the browser. Output is still echoed to the real stdout so the server console
+    Parts of ``bridge_tool`` still report with bare ``print()``, which would
+    otherwise be invisible to the browser. Output is still echoed to the real stdout so the server console
     behaves as before.
 
     Note this does *not* duplicate logger output: ``logging.StreamHandler`` binds

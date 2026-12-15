@@ -1,12 +1,12 @@
 #!/bin/bash
-# Installation script for the Polygon-Nimiq Bridge Web UI
+# Installation script for the EVM-Nimiq Bridge Web UI
 
 set -e
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 TOOL_DIR="$(cd "$SCRIPT_DIR/../python-bridge-tool" && pwd)"
 
-echo "Installing Polygon-Nimiq Bridge Web UI..."
+echo "Installing EVM-Nimiq Bridge Web UI..."
 
 # The web UI imports bridge_tool directly, so the sibling CLI package has to be
 # installed first — that also satisfies this package's dependency on it.

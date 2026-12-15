@@ -20,19 +20,21 @@ from typing import Any
 logger = logging.getLogger(__name__)
 
 #: Event kinds. ``step`` marks a flow boundary, ``log`` carries a line of
-#: liveness detail inside the current step, and ``done``/``error`` are terminal.
+#: liveness detail inside the current step, ``sent`` names the transaction that
+#: started the transfer, and ``done``/``stopped`` are terminal: the job
+#: succeeded, or ended in the status the event carries.
 STEP = "step"
 LOG = "log"
+SENT = "sent"
 DONE = "done"
-ERROR = "error"
+STOPPED = "stopped"
 
 
 def jsonable(value: Any) -> Any:
     """Coerce a value from ``bridge_tool`` into something ``json.dumps`` accepts.
 
-    The library hands back web3 types that are not JSON-serializable — the burn
-    result carries ``raw_transaction`` as ``HexBytes``, and receipts arrive as
-    ``AttributeDict``. Both are subclasses of ``bytes``/``dict``, so they are
+    The library can hand back web3 types that are not JSON-serializable: hashes
+    arrive as ``HexBytes`` and receipts as ``AttributeDict``. Both are subclasses of ``bytes``/``dict``, so they are
     caught here rather than at each output site; missing one would break the SSE
     stream, ``/api/jobs/{id}`` and ``/api/history`` all at once.
 

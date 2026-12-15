@@ -20,6 +20,8 @@ from typing import Any
 
 from bridge_tool.config import BridgeConfig, ConfigurationError
 
+from bridge_web.chains import chain_info, own_accounts
+
 logger = logging.getLogger(__name__)
 
 #: Fields the UI is allowed to override. Deliberately excludes retry/logging
@@ -27,29 +29,36 @@ logger = logging.getLogger(__name__)
 #: ``BridgeConfig`` declares but nothing in ``bridge_tool`` ever reads.
 OVERRIDABLE_FIELDS: tuple[str, ...] = (
     "nimiq_rpc_url",
-    "polygon_rpc_url",
+    "evm_rpc_url",
     "bridge_monitor_url",
     "network_id",
+    "evm_chain",
     "nimiq_private_key",
-    "polygon_private_key",
+    "evm_private_key",
     "nimiq_oracle_address",
     "nimiq_bridge_address",
-    "polygon_oracle_address",
-    "polygon_bridge_address",
+    "evm_oracle_address",
+    "evm_bridge_address",
+    "evm_oracle_start_block",
+    "evm_bridge_start_block",
 )
+
+#: Block numbers: submitted as text like every other field, integers in the config.
+INTEGER_FIELDS: frozenset[str] = frozenset({"evm_oracle_start_block", "evm_bridge_start_block"})
 
 #: Fields whose values must never be sent to the browser in full.
-SECRET_FIELDS: frozenset[str] = frozenset({"nimiq_private_key", "polygon_private_key"})
+SECRET_FIELDS: frozenset[str] = frozenset({"nimiq_private_key", "evm_private_key"})
 
-#: Fields that may be cleared back to ``None`` by submitting an empty string.
-OPTIONAL_FIELDS: frozenset[str] = frozenset(
-    {
-        "nimiq_oracle_address",
-        "nimiq_bridge_address",
-        "polygon_oracle_address",
-        "polygon_bridge_address",
-    }
-)
+#: Fields that may be cleared by submitting an empty string, and what they go back to.
+OPTIONAL_FIELDS: dict[str, Any] = {
+    "evm_chain": None,
+    "nimiq_oracle_address": None,
+    "nimiq_bridge_address": None,
+    "evm_oracle_address": None,
+    "evm_bridge_address": None,
+    "evm_oracle_start_block": None,
+    "evm_bridge_start_block": 0,
+}
 
 #: Explicit "leave this field alone" marker for update payloads.
 UNCHANGED = "__unchanged__"
@@ -62,11 +71,11 @@ _REDACTION = "..."
 #: that ``validate()`` produces its own "missing field" messages.
 _BLANK_BASE: dict[str, Any] = {
     "nimiq_rpc_url": "",
-    "polygon_rpc_url": "",
+    "evm_rpc_url": "",
     "bridge_monitor_url": "",
     "network_id": "",
     "nimiq_private_key": "",
-    "polygon_private_key": "",
+    "evm_private_key": "",
 }
 
 
@@ -82,6 +91,12 @@ def redact_secret(value: str | None) -> str | None:
 def _is_redacted(value: str) -> bool:
     """Whether a submitted value looks like something we already redacted."""
     return _REDACTION in value
+
+
+def _block_number(name: str, value: str) -> int:
+    if not (value.isascii() and value.isdigit()):
+        raise ConfigurationError(f"Field '{name}' must be a block number, got '{value}'")
+    return int(value)
 
 
 class Settings:
@@ -163,7 +178,7 @@ class Settings:
         Args:
             updates: Field name → new value. A field may be omitted, set to
                 :data:`UNCHANGED`, or set to its redacted form to leave it alone.
-                Optional fields accept ``""`` to clear them back to ``None``.
+                Optional fields accept ``""`` to clear them.
 
         Returns:
             The newly effective, validated :class:`BridgeConfig`.
@@ -198,10 +213,10 @@ class Settings:
                 continue
 
             if value == "" and name in OPTIONAL_FIELDS:
-                accepted[name] = None
+                accepted[name] = OPTIONAL_FIELDS[name]
                 continue
 
-            accepted[name] = value
+            accepted[name] = _block_number(name, value) if name in INTEGER_FIELDS else value
 
         with self._lock:
             candidate = {**self._overrides, **accepted}
@@ -235,12 +250,18 @@ class Settings:
             value = merged.get(name)
             if name in SECRET_FIELDS:
                 values[name] = redact_secret(value)
+            elif name in INTEGER_FIELDS:
+                values[name] = None if value is None else str(value)
             else:
                 values[name] = value or None
 
         error: str | None = None
+        accounts: dict[str, str] | None = None
+        evm: dict[str, Any] | None = None
         try:
-            self.current()
+            config = self.current()
+            accounts = own_accounts(config)
+            evm = chain_info(config)
         except ConfigurationError as exc:
             error = str(exc)
 
@@ -249,6 +270,8 @@ class Settings:
             "valid": error is None,
             "error": error,
             "values": values,
+            "accounts": accounts,
+            "evm": evm,
             "overridden": overridden,
             "secret_fields": sorted(SECRET_FIELDS),
             "optional_fields": sorted(OPTIONAL_FIELDS),

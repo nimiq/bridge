@@ -7,7 +7,7 @@ from bridge_web.app import create_app
 from bridge_web.security import GUARD_HEADER, GUARD_VALUE
 from bridge_web.settings import Settings
 
-from .conftest import NIMIQ_KEY, POLYGON_KEY
+from .conftest import EVM_KEY, NIMIQ_KEY
 
 GUARD = {GUARD_HEADER: GUARD_VALUE}
 
@@ -29,7 +29,7 @@ async def test_get_config_redacts_private_keys(client: TestClient):
     # The raw keys must not appear anywhere in the payload.
     raw = await response.text()
     assert NIMIQ_KEY not in raw
-    assert POLYGON_KEY not in raw
+    assert EVM_KEY not in raw
 
 
 async def test_health_reports_config_validity(client: TestClient):
@@ -41,20 +41,18 @@ async def test_health_reports_config_validity(client: TestClient):
 async def test_post_config_applies_an_override(client: TestClient):
     response = await client.post(
         "/api/config",
-        json={"polygon_rpc_url": "https://other.example.test"},
+        json={"evm_rpc_url": "https://other.example.test"},
         headers=GUARD,
     )
 
     assert response.status == 200
     body = await response.json()
-    assert body["values"]["polygon_rpc_url"] == "https://other.example.test"
-    assert body["overridden"] == ["polygon_rpc_url"]
+    assert body["values"]["evm_rpc_url"] == "https://other.example.test"
+    assert body["overridden"] == ["evm_rpc_url"]
 
 
 async def test_post_config_rejects_an_invalid_value(client: TestClient):
-    response = await client.post(
-        "/api/config", json={"polygon_rpc_url": "not-a-url"}, headers=GUARD
-    )
+    response = await client.post("/api/config", json={"evm_rpc_url": "not-a-url"}, headers=GUARD)
 
     assert response.status == 400
 
@@ -94,9 +92,7 @@ async def test_round_tripping_the_redacted_key_preserves_it(client: TestClient):
 
 
 async def test_reset_drops_overrides(client: TestClient):
-    await client.post(
-        "/api/config", json={"polygon_rpc_url": "https://x.example.test"}, headers=GUARD
-    )
+    await client.post("/api/config", json={"evm_rpc_url": "https://x.example.test"}, headers=GUARD)
 
     response = await client.post("/api/config/reset", headers=GUARD)
 

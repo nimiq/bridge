@@ -11,22 +11,31 @@ import asyncio
 import contextlib
 import json
 import logging
+from collections.abc import Callable
 from typing import Any
 
 from aiohttp import web
-from bridge_tool.config import ConfigurationError
+from bridge_tool.config import BridgeConfig, ConfigurationError
 
+from bridge_web.chains import UNKNOWN_CHAIN_LABEL, bridge_scope, own_accounts
 from bridge_web.events import Event
-from bridge_web.jobs import BURN, MINT, JobBusyError, JobRunner, UnknownJobError
-from bridge_web.progress import PLANS
+from bridge_web.jobs import (
+    JobBusyError,
+    JobRunner,
+    UnfinishedTransferError,
+    UnknownJobError,
+    steps_json,
+)
+from bridge_web.progress import BURN, LOCK, MINT, PLANS, RELEASE
 from bridge_web.settings import Settings
 from bridge_web.status import StatusProbe
 from bridge_web.validation import (
-    MAX_BURN_NIM,
-    MIN_AMOUNT_NIM,
+    MAX_LUNA,
     RequestValidationError,
     validate_burn_request,
+    validate_lock_request,
     validate_mint_request,
+    validate_release_request,
 )
 
 logger = logging.getLogger(__name__)
@@ -101,53 +110,135 @@ async def handle_status(request: web.Request) -> web.Response:
 
 async def handle_limits(request: web.Request) -> web.Response:
     """Amount bounds and step plans, so the UI does not hard-code them."""
+    evm = request.app[SETTINGS].snapshot()["evm"] or {"label": UNKNOWN_CHAIN_LABEL}
     return web.json_response(
         {
-            "min_amount_nim": MIN_AMOUNT_NIM,
-            "max_burn_nim": MAX_BURN_NIM,
-            "plans": {kind: [s.to_json() for s in plan] for kind, plan in PLANS.items()},
+            "min_amount_luna": 1,
+            # A whole Nimiq transaction: 2^53 - 1, so JavaScript holds it exactly.
+            "max_amount_luna": MAX_LUNA,
+            # Each half on its own; the UI appends the second to the first.
+            "plans": {kind: steps_json(kind, {"redeem": False}, evm) for kind in PLANS},
         }
     )
 
 
-# -- operations -----------------------------------------------------------
+# -- transfers ------------------------------------------------------------
 
 
-async def _submit(request: web.Request, kind: str, params: dict[str, Any]) -> web.Response:
-    """Resolve config, start the flow, and return the job."""
+def _current_config(request: web.Request) -> BridgeConfig:
     try:
-        config = request.app[SETTINGS].current()
+        return request.app[SETTINGS].current()
     except ConfigurationError as exc:
         raise web.HTTPBadRequest(text=f"Configuration is incomplete: {exc}") from exc
 
+
+def _submit(
+    request: web.Request, kind: str, params: dict[str, Any], config: BridgeConfig
+) -> web.Response:
+    """Start the flow and return the job."""
     try:
         job = request.app[JOBS].submit(kind, params, config)
-    except JobBusyError as exc:
-        # 409: the bridge is busy. Serializing is required — the burn nonce is
-        # sequential per target address.
+    except (JobBusyError, UnfinishedTransferError) as exc:
+        # 409: the bridge is busy, or the transfer would reuse the nonce of one
+        # that is not redeemed yet.
         raise web.HTTPConflict(text=str(exc)) from exc
-
     return web.json_response(job.to_json(), status=202)
 
 
-async def handle_mint(request: web.Request) -> web.Response:
-    """Start a Nimiq → Polygon transfer."""
+async def _validated(
+    request: web.Request, validate: Callable[[dict[str, Any]], dict[str, Any]]
+) -> dict[str, Any]:
     payload = await _read_json_object(request)
     try:
-        params = validate_mint_request(payload)
+        return validate(payload)
     except RequestValidationError as exc:
         raise web.HTTPBadRequest(text=str(exc)) from exc
-    return await _submit(request, MINT, params)
+
+
+def _require_oracle_start_block(config: BridgeConfig) -> None:
+    """The mint scans the oracle's events and refuses without a start block. Said before the lock
+    goes out, not after."""
+    if config.evm_oracle_start_block is None:
+        raise web.HTTPBadRequest(
+            text="Set evm_oracle_start_block, the EVM oracle's deployment block: minting needs it"
+        )
+
+
+async def handle_lock(request: web.Request) -> web.Response:
+    """Start a Nimiq → EVM transfer: lock, and then mint unless told not to."""
+    params = await _validated(request, validate_lock_request)
+    config = _current_config(request)
+    if params["redeem"]:
+        own = own_accounts(config)["evm"]
+        if params["evm_address"] != own:
+            raise web.HTTPBadRequest(
+                text=f"Only the destination's own key can mint, and this server holds {own}'s. "
+                "Lock without minting to send to another address."
+            )
+        _require_oracle_start_block(config)
+    return _submit(request, LOCK, params, config)
+
+
+async def handle_mint(request: web.Request) -> web.Response:
+    """Finish a Nimiq → EVM transfer: mint an earlier lock."""
+    params = await _validated(request, validate_mint_request)
+    config = _current_config(request)
+    _require_oracle_start_block(config)
+    return _submit(request, MINT, params, config)
 
 
 async def handle_burn(request: web.Request) -> web.Response:
-    """Start a Polygon → Nimiq transfer."""
-    payload = await _read_json_object(request)
+    """Start an EVM → Nimiq transfer: burn, and then release unless told not to."""
+    params = await _validated(request, validate_burn_request)
+    config = _current_config(request)
+    if params["redeem"]:
+        own = own_accounts(config)["nimiq"]
+        if params["nimiq_address"] != own:
+            raise web.HTTPBadRequest(
+                text=f"Only the target's own key can release, and this server holds {own}'s. "
+                "Burn without releasing to send to another address."
+            )
+    return _submit(request, BURN, params, config)
+
+
+async def handle_release(request: web.Request) -> web.Response:
+    """Finish an EVM → Nimiq transfer: release an earlier burn."""
+    params = await _validated(request, validate_release_request)
+    return _submit(request, RELEASE, params, _current_config(request))
+
+
+# -- unfinished transfers -------------------------------------------------
+
+
+def _pending_json(record: dict[str, Any], accounts: dict[str, str]) -> dict[str, Any]:
+    params = record["params"]
+    own = (
+        params["evm_address"] == accounts["evm"]
+        if record["kind"] == LOCK
+        else params["nimiq_address"] == accounts["nimiq"]
+    )
+    # Anyone else's is theirs to redeem, with their own key.
+    return {**record, "redeemable": own}
+
+
+async def handle_pending(request: web.Request) -> web.Response:
+    """Locks and burns over the configured bridge that are not redeemed yet."""
     try:
-        params = validate_burn_request(payload)
-    except RequestValidationError as exc:
-        raise web.HTTPBadRequest(text=str(exc)) from exc
-    return await _submit(request, BURN, params)
+        config = request.app[SETTINGS].current()
+    except ConfigurationError:
+        return web.json_response({"transfers": []})
+    accounts = own_accounts(config)
+    pending = request.app[JOBS].history.pending(bridge_scope(config))
+    return web.json_response({"transfers": [_pending_json(r, accounts) for r in pending]})
+
+
+async def handle_dismiss_pending(request: web.Request) -> web.Response:
+    """Forget an unfinished transfer, because it was redeemed or given up elsewhere."""
+    scope = bridge_scope(_current_config(request))
+    tx_hash = request.match_info["tx_hash"]
+    if not request.app[JOBS].history.dismiss(tx_hash, scope):
+        raise web.HTTPNotFound(text=f"No unfinished transfer {tx_hash}")
+    return await handle_pending(request)
 
 
 # -- jobs -----------------------------------------------------------------
@@ -255,9 +346,7 @@ async def handle_history(request: web.Request) -> web.Response:
     except ValueError:
         raise web.HTTPBadRequest(text="'limit' must be an integer") from None
     limit = max(1, min(limit, 200))
-    return web.json_response(
-        {"operations": [job.to_json() for job in request.app[JOBS].recent(limit)]}
-    )
+    return web.json_response({"operations": request.app[JOBS].history.recent(limit)})
 
 
 def add_routes(app: web.Application) -> None:
@@ -269,8 +358,12 @@ def add_routes(app: web.Application) -> None:
             web.post("/api/config/reset", handle_reset_config),
             web.get("/api/status", handle_status),
             web.get("/api/limits", handle_limits),
+            web.post("/api/lock", handle_lock),
             web.post("/api/mint", handle_mint),
             web.post("/api/burn", handle_burn),
+            web.post("/api/release", handle_release),
+            web.get("/api/pending", handle_pending),
+            web.post("/api/pending/{tx_hash}/dismiss", handle_dismiss_pending),
             web.get("/api/jobs/current", handle_current_job),
             web.get("/api/jobs/{job_id}", handle_get_job),
             web.post("/api/jobs/{job_id}/cancel", handle_cancel_job),

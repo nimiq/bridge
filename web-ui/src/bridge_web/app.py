@@ -12,6 +12,7 @@ from pathlib import Path
 from aiohttp import web
 
 from bridge_web import api
+from bridge_web.history import History
 from bridge_web.jobs import JobRunner
 from bridge_web.security import guard_mutating_requests
 from bridge_web.settings import Settings
@@ -63,7 +64,9 @@ async def _stop_jobs(app: web.Application) -> None:
 
 
 def create_app(
-    config_path: Path | None = None, settings: Settings | None = None
+    config_path: Path | None = None,
+    settings: Settings | None = None,
+    history_path: Path | None = None,
 ) -> web.Application:
     """Build the aiohttp application.
 
@@ -72,6 +75,8 @@ def create_app(
             in which case the endpoints and keys must come from the UI.
         settings: Pre-built :class:`Settings` to use instead of loading
             ``config_path``. Intended for tests.
+        history_path: Where to keep the record of what was sent. Without one it
+            is lost on exit, and with it the list of unfinished transfers.
 
     Returns:
         A configured, not-yet-running :class:`aiohttp.web.Application`.
@@ -84,7 +89,7 @@ def create_app(
     app[CONFIG_PATH] = config_path
     resolved = settings if settings is not None else Settings(config_path)
     app[api.SETTINGS] = resolved
-    app[api.JOBS] = JobRunner()
+    app[api.JOBS] = JobRunner(History(history_path))
     app[api.STATUS] = StatusProbe(resolved)
 
     app.on_startup.append(_start_jobs)

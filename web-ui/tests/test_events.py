@@ -21,7 +21,7 @@ def test_jsonable_passes_through_plain_values():
 
 
 def test_jsonable_renders_bytes_as_prefixed_hex():
-    # The burn result carries `raw_transaction` as HexBytes, which json.dumps
+    # web3 hands hashes back as HexBytes, which json.dumps
     # refuses — this is what broke the SSE stream on a real burn.
     assert jsonable(HexBytes(b"\x12\x34")) == "0x1234"
     assert jsonable(b"\xab\xcd") == "0xabcd"
@@ -165,11 +165,11 @@ async def test_a_late_subscriber_replays_the_whole_history():
     # A browser reloading mid-burn must not lose the steps it already missed.
     bus = EventBus()
     bus.publish(STEP, {"step": "validate", "state": "done"})
-    bus.publish(STEP, {"step": "polygon_burn", "state": "start"})
+    bus.publish(STEP, {"step": "burn_send", "state": "start"})
 
     replayed = await bus.wait_for_events(since=0, timeout=1)
 
-    assert [e.data["step"] for e in replayed] == ["validate", "polygon_burn"]
+    assert [e.data["step"] for e in replayed] == ["validate", "burn_send"]
 
 
 async def test_concurrent_subscribers_all_see_the_event():

@@ -1,30 +1,21 @@
-"""Request validation for the mint and burn endpoints.
+"""Request validation for the transfer endpoints.
 
 Mirrors the checks the UI makes, because a browser guard is a convenience and
-not a control. Address and amount rules come from ``bridge_tool``; the burn
-ceiling comes from the Nimiq side of the bridge.
+not a control. Address and amount rules come from ``bridge_tool``.
 """
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
-from bridge_tool.address import validate_eth_address, validate_nimiq_address
-from bridge_tool.conversion import validate_amount
+from bridge_tool.address import format_nimiq_address, validate_eth_address, validate_nimiq_address
+from bridge_tool.conversion import LUNA_PER_NIM, MAX_LUNA, parse_nim_amount
+from web3 import Web3
 
-#: Luna per NIM. Amounts are truncated to whole luna, exactly as
-#: ``conversion.nim_to_erc20`` does, so a burn is always a multiple of 10^13
-#: wNIM units and the contract's whole-luna rule is satisfied for free.
-LUNA_PER_NIM = 100_000
+__all__ = ["LUNA_PER_NIM", "MAX_LUNA", "RequestValidationError"]
 
-#: Smallest transferable amount: one luna.
-MIN_AMOUNT_NIM = 1 / LUNA_PER_NIM
-
-#: Nimiq's burn-release validation program loads the 32-byte amount word with
-#: ``LoadEvmU64``, so a single burn cannot exceed what fits in a u64 of wNIM
-#: base units. Larger transfers have to be split.
-MAX_BURN_LUNA = (2**64 - 1) // 10**13
-MAX_BURN_NIM = MAX_BURN_LUNA / LUNA_PER_NIM
+_TX_HASH = re.compile(r"(0x)?[0-9a-fA-F]{64}")
 
 
 class RequestValidationError(ValueError):
@@ -38,69 +29,93 @@ def _require_string(payload: dict[str, Any], field: str) -> str:
     return value.strip()
 
 
-def _require_amount(payload: dict[str, Any]) -> float:
+def _optional_bool(payload: dict[str, Any], field: str, default: bool) -> bool:
+    value = payload.get(field, default)
+    if not isinstance(value, bool):
+        raise RequestValidationError(f"'{field}' must be true or false")
+    return value
+
+
+def _require_amount(payload: dict[str, Any]) -> int:
+    """The amount in luna. Taken as a string: a JSON number is a float by the time it gets here,
+    and the bridge moves exact luna."""
     raw = payload.get("amount")
-    # bool is an int subclass, and True would otherwise sail through as 1 NIM.
-    if isinstance(raw, bool) or not isinstance(raw, (int, float)):
-        if isinstance(raw, str):
-            try:
-                raw = float(raw)
-            except ValueError:
-                raise RequestValidationError("'amount' must be a number") from None
-        else:
-            raise RequestValidationError("'amount' must be a number")
-
-    amount = float(raw)
-    ok, message = validate_amount(amount)
-    if not ok:
-        raise RequestValidationError(message)
-
-    if to_luna(amount) < 1:
-        raise RequestValidationError(
-            f"Amount {amount} NIM rounds to 0 luna — the minimum is {MIN_AMOUNT_NIM:.5f} NIM"
-        )
-    return amount
+    if not isinstance(raw, str):
+        raise RequestValidationError("'amount' must be a string: an amount in NIM, like \"1.5\"")
+    try:
+        return parse_nim_amount(raw.strip())
+    except ValueError as exc:
+        raise RequestValidationError(str(exc)) from exc
 
 
-def to_luna(amount_nim: float) -> int:
-    """Convert to whole luna the same way the bridge flows do (truncating)."""
-    return int(amount_nim * LUNA_PER_NIM)
+def canonical_hash(tx_hash: str) -> str:
+    """A transaction hash in the one form used to compare them: lowercase, without ``0x``."""
+    return tx_hash.strip().lower().removeprefix("0x")
 
 
-def validate_mint_request(payload: dict[str, Any]) -> dict[str, Any]:
-    """Validate a Nimiq → Polygon request.
+def _require_tx_hash(payload: dict[str, Any]) -> str:
+    raw = _require_string(payload, "tx_hash")
+    if not _TX_HASH.fullmatch(raw):
+        raise RequestValidationError("'tx_hash' must be a transaction hash: 64 hex characters")
+    return canonical_hash(raw)
 
-    Returns:
-        ``{"eth_address": str, "amount": float}`` ready to hand to the runner.
+
+def _require_evm_address(payload: dict[str, Any]) -> str:
+    address = _require_string(payload, "evm_address")
+    if not validate_eth_address(address):
+        raise RequestValidationError(f"Invalid EVM address: {address}")
+    digits = address[2:]
+    # Mixed case carries a checksum. The bridge ignores it, but nothing else catches a typo
+    # before the NIM is locked for that address.
+    if digits not in (digits.lower(), digits.upper()) and not Web3.is_checksum_address(address):
+        raise RequestValidationError(f"EVM address has a wrong checksum: {address}")
+    return Web3.to_checksum_address(address)
+
+
+def validate_lock_request(payload: dict[str, Any]) -> dict[str, Any]:
+    """Validate a Nimiq → EVM transfer.
+
+    ``redeem`` says whether to mint once the lock is final, which is the default.
 
     Raises:
-        RequestValidationError: If the address or amount is unusable.
+        RequestValidationError: If a field is unusable.
     """
-    eth_address = _require_string(payload, "eth_address")
-    if not validate_eth_address(eth_address):
-        raise RequestValidationError(f"Invalid Ethereum address: {eth_address}")
-    return {"eth_address": eth_address, "amount": _require_amount(payload)}
+    return {
+        "evm_address": _require_evm_address(payload),
+        "amount_luna": _require_amount(payload),
+        "redeem": _optional_bool(payload, "redeem", True),
+    }
 
 
 def validate_burn_request(payload: dict[str, Any]) -> dict[str, Any]:
-    """Validate a Polygon → Nimiq request.
+    """Validate an EVM → Nimiq transfer.
 
-    Returns:
-        ``{"nimiq_address": str, "amount": float}`` ready to hand to the runner.
+    ``redeem`` says whether to release once the burn is proven, which is the default.
 
     Raises:
-        RequestValidationError: If the address is invalid, or the amount is out
-            of range for a single burn.
+        RequestValidationError: If a field is unusable.
     """
-    nimiq_address = _require_string(payload, "nimiq_address")
+    nimiq_address = _require_string(payload, "nimiq_address").upper()
     if not validate_nimiq_address(nimiq_address):
         raise RequestValidationError(f"Invalid Nimiq address: {nimiq_address}")
+    return {
+        "nimiq_address": format_nimiq_address(nimiq_address),
+        "amount_luna": _require_amount(payload),
+        "redeem": _optional_bool(payload, "redeem", True),
+    }
 
-    amount = _require_amount(payload)
-    if to_luna(amount) > MAX_BURN_LUNA:
-        raise RequestValidationError(
-            f"Amount {amount} NIM exceeds the per-burn ceiling of {MAX_BURN_NIM:.5f} NIM "
-            "(the Nimiq release program reads the amount as a u64 of wNIM units). "
-            "Split it into several burns."
-        )
-    return {"nimiq_address": nimiq_address, "amount": amount}
+
+def validate_mint_request(payload: dict[str, Any]) -> dict[str, Any]:
+    """Validate a request to mint an earlier lock, named by its Nimiq transaction hash."""
+    return {"tx_hash": _require_tx_hash(payload)}
+
+
+def validate_release_request(payload: dict[str, Any]) -> dict[str, Any]:
+    """Validate a request to release an earlier burn, named by its EVM transaction hash.
+
+    ``self_relay`` rebuilds the proof from the EVM chain instead of asking the relayer.
+    """
+    return {
+        "tx_hash": _require_tx_hash(payload),
+        "self_relay": _optional_bool(payload, "self_relay", False),
+    }

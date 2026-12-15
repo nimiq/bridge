@@ -3,16 +3,16 @@ requires = ["setuptools>=65.0", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "polygon-nimiq-bridge-web"
+name = "evm-nimiq-bridge-web"
 version = "0.1.0"
-description = "Web UI for the Polygon-Nimiq bridge tool (status, mint, burn)"
+description = "Web UI for the EVM-Nimiq bridge tool (status, lock, mint, burn, release)"
 readme = "README.md"
 requires-python = ">=3.10"
 license = {text = "MIT"}
 authors = [
     {name = "Bridge Team"}
 ]
-keywords = ["blockchain", "bridge", "polygon", "nimiq", "cross-chain", "web"]
+keywords = ["blockchain", "bridge", "evm", "nimiq", "cross-chain", "web"]
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Intended Audience :: Developers",
@@ -24,12 +24,12 @@ classifiers = [
 ]
 
 # aiohttp is already a dependency of the bridge tool, so the server adds no new
-# third-party packages. `polygon-nimiq-bridge-tool` is a sibling directory in
+# third-party packages. `evm-nimiq-bridge-tool` is a sibling directory in
 # this repo, not a PyPI release — install.sh installs it editable first, which
 # leaves this requirement already satisfied by the time pip resolves it.
 dependencies = [
     "aiohttp>=3.9.0",
-    "polygon-nimiq-bridge-tool",
+    "evm-nimiq-bridge-tool",
 ]
 
 [project.optional-dependencies]

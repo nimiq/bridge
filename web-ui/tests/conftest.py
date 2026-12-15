@@ -3,36 +3,45 @@
 from pathlib import Path
 
 import pytest
+from bridge_tool.config import BridgeConfig
 
 from bridge_web.settings import Settings
 
 NIMIQ_KEY = "0x" + "11" * 32
-POLYGON_KEY = "0x" + "22" * 32
+EVM_KEY = "0x" + "22" * 32
 ORACLE_ADDRESS = "NQ47 PAXL SU1N R9E5 UKNS X1JQ 4VD2 15HD 89U7"
 BRIDGE_ADDRESS = "NQ56 QEK4 75PF DAYC 9G6H RJGQ 4VSQ 6TKF Y69M"
-POLYGON_ORACLE_ADDRESS = "0x68C2544C2f5a5eb3cC8aC0898e94ED579eC00933"
-POLYGON_BRIDGE_ADDRESS = "0x9414F31e8c9fc7BA4b24851451CE31a28919ce19"
+EVM_ORACLE_ADDRESS = "0x68C2544C2f5a5eb3cC8aC0898e94ED579eC00933"
+EVM_BRIDGE_ADDRESS = "0x9414F31e8c9fc7BA4b24851451CE31a28919ce19"
+EVM_ORACLE_START_BLOCK = 1234
+
+# The accounts of the two keys, and one of each that is somebody else's.
+OWN_EVM = "0x1563915e194D8CfBA1943570603F7606A3115508"
+OWN_NIMIQ = "NQ21 SEXP BY6P CVJG 8RQX UVFR BQFD FBD6 S5LD"
+OTHER_EVM = "0x742D35CC6634c0532925A3b844BC9E7595F0BEb0"
+OTHER_NIMIQ = BRIDGE_ADDRESS
 
 NIMIQ_RPC_URL = "wss://seed.example.test:8648/ws"
-POLYGON_RPC_URL = "https://polygon-amoy.example.test/v2/key"
+EVM_RPC_URL = "https://evm.example.test/v2/key"
 MONITOR_URL = "http://monitor.example.test:8080"
 
 CONFIG_TOML = f"""
 [network]
 nimiq_rpc_url = "{NIMIQ_RPC_URL}"
-polygon_rpc_url = "{POLYGON_RPC_URL}"
+evm_rpc_url = "{EVM_RPC_URL}"
 bridge_monitor_url = "{MONITOR_URL}"
 network_id = "testnet"
 
 [keys]
 nimiq_private_key = "{NIMIQ_KEY}"
-polygon_private_key = "{POLYGON_KEY}"
+evm_private_key = "{EVM_KEY}"
 
 [contracts]
 nimiq_oracle_address = "{ORACLE_ADDRESS}"
 nimiq_bridge_address = "{BRIDGE_ADDRESS}"
-polygon_oracle_address = "{POLYGON_ORACLE_ADDRESS}"
-polygon_bridge_address = "{POLYGON_BRIDGE_ADDRESS}"
+evm_oracle_address = "{EVM_ORACLE_ADDRESS}"
+evm_bridge_address = "{EVM_BRIDGE_ADDRESS}"
+evm_oracle_start_block = {EVM_ORACLE_START_BLOCK}
 """
 
 
@@ -48,3 +57,9 @@ def config_file(tmp_path: Path) -> Path:
 def settings(config_file: Path) -> Settings:
     """Settings loaded from :func:`config_file`, with no overrides applied."""
     return Settings(config_file)
+
+
+@pytest.fixture
+def config(settings: Settings) -> BridgeConfig:
+    """The validated configuration of :func:`config_file`."""
+    return settings.current()
