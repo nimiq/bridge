@@ -32,6 +32,7 @@ from .errors import (
     BridgeOrchestratorError,
     EvmClientError,
     NimiqClientError,
+    TransactionRefusedError,
     TransferFailedError,
 )
 from .evm_client import EvmClient, require_bridge_wiring, require_rpc_chain
@@ -631,7 +632,10 @@ class BurnFlow:
             )
             signed = release.sign(key)
             tx_hash = signed.hash.hex()
-            sent = await self.nimiq_client.send_release(signed.transaction)
+            try:
+                sent = await self.nimiq_client.send_release(signed.transaction)
+            except TransactionRefusedError as e:
+                raise BridgeOrchestratorError(f"The Nimiq node refused the release: {e}") from e
             if str(sent).lower().removeprefix("0x") != tx_hash:
                 logger.warning(
                     "The node names the release differently",

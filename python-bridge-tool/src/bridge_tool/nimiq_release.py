@@ -14,7 +14,7 @@ from .creation_tx_builder import (
     build_signed_creation,
     oracle_creation_data,
 )
-from .errors import NimiqClientError
+from .errors import NimiqClientError, TransactionRefusedError
 from .nimiq_rpc_wallet_ws import NimiqWalletRPC, NimiqWalletRPCError
 from .nimiq_transaction import private_key_to_public_key, public_key_to_address
 
@@ -321,8 +321,10 @@ class NimiqReleaseMixin:
         return writes
 
     async def send_release(self, transaction: bytes) -> str:
-        """Broadcast a signed release. Nimiq deduplicates byte-identical transactions."""
+        """Broadcast a signed release. Raises `TransactionRefusedError` if the node refused it."""
         try:
-            return await self.rpc_wallet.send_raw_transaction(transaction.hex())
+            return await self.rpc_wallet.push_transaction(transaction.hex())
+        except TransactionRefusedError:
+            raise
         except Exception as e:
             raise NimiqClientError(f"Failed to send the release: {e}") from e

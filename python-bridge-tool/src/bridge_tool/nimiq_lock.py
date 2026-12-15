@@ -5,6 +5,7 @@ from typing import Any
 
 from .errors import NimiqClientError
 from .lock_proof import HistoryProof, LockProofError
+from .nimiq_push import PUSH_METHOD, refusal_of
 
 
 def normalize_tx_hash(tx_hash: str) -> str:
@@ -60,8 +61,14 @@ class NimiqLockMixin:
     async def send_raw_lock(self, raw_tx: bytes) -> str:
         """Broadcast a signed lock and return the hash the node reports.
 
-        Raises `NimiqClientError` if the node refused the transaction, and `TransientError` if
-        the connection failed and the outcome is unknown.
+        Raises `TransactionRefusedError` if the node refused the transaction, `TransientError` if
+        the connection failed, and `NimiqClientError` for any other error. Only the first says
+        that the lock was not sent.
         """
-        result = await self._rpc_call("sendRawTransaction", [raw_tx.hex()])
+        try:
+            result = await self._rpc_call(PUSH_METHOD, [raw_tx.hex()])
+        except NimiqClientError as e:
+            if refused := refusal_of(e):
+                raise refused from e
+            raise
         return normalize_tx_hash(str(_rpc_data(result)))

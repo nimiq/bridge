@@ -19,6 +19,10 @@ class NimiqClientError(Exception):
         super().__init__(sanitized_message)
 
 
+class TransactionRefusedError(NimiqClientError):
+    """The Nimiq node did not take a transaction, so it was not sent. The message is the reason."""
+
+
 class EvmClientError(Exception):
     """Base exception for EVM client errors.
 

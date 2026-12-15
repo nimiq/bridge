@@ -17,6 +17,7 @@ from bridge_tool.errors import (
     BridgeOrchestratorError,
     EvmClientError,
     NimiqClientError,
+    TransactionRefusedError,
     TransferFailedError,
 )
 from bridge_tool.evm_mint import EvmMintMixin, OracleState, mint_authorization_typed_data
@@ -111,13 +112,6 @@ class FakeRpcWallet:
         self.advance = 0
         # The macro block that finalizes a lock, if not the one its proof is served at.
         self.finalized_at: int | None = None
-        self.balance = 10**12
-        self.balance_error: Exception | None = None
-
-    async def get_account(self, address):
-        if self.balance_error:
-            raise self.balance_error
-        return {"type": "basic", "address": address, "balance": self.balance}
 
     async def get_block_number(self):
         self.head += self.advance
@@ -141,6 +135,7 @@ class FakeNimiq:
         self.proofs: dict[str, tuple[HistoryProof, bytes]] = {}
         self.sent: list[bytes] = []
         self.refuse = False
+        self.push_error: Exception | None = None
         self.transport_failures = 0
         self.proof_error: Exception | None = None
         self.on_send = None
@@ -158,7 +153,9 @@ class FakeNimiq:
             self.transport_failures -= 1
             raise TransientError("connection reset")
         if self.refuse:
-            raise NimiqClientError("RPC error: insufficient funds")
+            raise TransactionRefusedError("Insufficient funds: needed 1, but has balance 0")
+        if self.push_error:
+            raise self.push_error
         self.sent.append(raw_tx)
         return content_hash(raw_tx).hex()
 
@@ -336,28 +333,18 @@ class TestLock:
     async def test_a_refused_lock_fails_and_reports_no_hash(self, flow):
         reported = []
         flow.nimiq_client.refuse = True
-        with pytest.raises(BridgeOrchestratorError, match="refused the lock"):
+        with pytest.raises(BridgeOrchestratorError, match="refused the lock: Insufficient funds"):
             await flow.execute_lock_flow(DESTINATION, 100_000, on_sent=reported.append)
         assert not reported
 
-    async def test_a_lock_the_account_cannot_pay_for_is_not_sent(self, flow):
-        """The node takes such a lock, answers with its hash, and drops it without a word."""
-        reported = []
-        flow.nimiq_client.rpc_wallet.balance = 100_009
-        with pytest.raises(BridgeOrchestratorError, match="holds 100009 luna, .* costs 100010"):
-            await flow.execute_lock_flow(DESTINATION, 100_000, fee_luna=10, on_sent=reported.append)
-        assert not reported and not flow.nimiq_client.sent
-
-        flow.nimiq_client.rpc_wallet.balance = 100_010
-        await flow.execute_lock_flow(DESTINATION, 100_000, fee_luna=10, wait=False)
-        assert len(flow.nimiq_client.sent) == 1
-
-    @pytest.mark.parametrize("error", [NimiqWalletRPCError("boom"), TransientError("reset")])
-    async def test_an_unreadable_balance_sends_nothing(self, flow, error):
-        flow.nimiq_client.rpc_wallet.balance_error = error
-        with pytest.raises(BridgeOrchestratorError, match="Could not read the balance"):
-            await flow.execute_lock_flow(DESTINATION, 100_000)
-        assert not flow.nimiq_client.sent
+    async def test_a_node_that_fails_after_taking_the_lock_leaves_it_possibly_sent(self, flow):
+        """The node broadcasts only after its mempool took the lock, so it may still go through."""
+        attempts, reported = [], []
+        flow.nimiq_client.on_send = attempts.append
+        flow.nimiq_client.push_error = NimiqClientError("RPC error: Internal error (no peers)")
+        with pytest.raises(BridgeOrchestratorError, match=r"no peers\)\. Do not lock again"):
+            await flow.execute_lock_flow(DESTINATION, 100_000, on_sent=reported.append)
+        assert reported == [content_hash(attempts[0]).hex()]
 
     async def test_a_lost_connection_resends_the_same_bytes(self, flow, monkeypatch):
         monkeypatch.setattr("bridge_tool.lock_flow.asyncio.sleep", _no_sleep)
