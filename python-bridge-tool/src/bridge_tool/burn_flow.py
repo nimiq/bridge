@@ -28,7 +28,12 @@ from .burn_tree import (
 from .chain_config import MAX_PROOF_DEPTH, chain_config
 from .config import BridgeConfig
 from .conversion import NIM_DECIMALS, is_luna_amount, parse_nim_amount
-from .errors import BridgeOrchestratorError, EvmClientError, NimiqClientError
+from .errors import (
+    BridgeOrchestratorError,
+    EvmClientError,
+    NimiqClientError,
+    TransferFailedError,
+)
 from .evm_client import EvmClient, require_bridge_wiring, require_rpc_chain
 from .nimiq_client import NimiqClient
 from .nimiq_release import (
@@ -414,7 +419,7 @@ class BurnFlow:
                     "mined, release it with `release` and its hash."
                 ) from e
             if receipt.status != 1:
-                raise BridgeOrchestratorError(f"Burn {tx_hash} reverted on the EVM chain")
+                raise TransferFailedError(f"Burn {tx_hash} reverted on the EVM chain")
             logger.info(
                 "Burn confirmed on the EVM chain",
                 extra={"tx_hash": tx_hash, "block_number": receipt.blockNumber},

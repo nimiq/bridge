@@ -53,3 +53,8 @@ class BridgeOrchestratorError(Exception):
 
         sanitized_message = sanitize_error_message(message)
         super().__init__(sanitized_message)
+
+
+class TransferFailedError(BridgeOrchestratorError):
+    """A lock or burn that was included but failed on its chain, so it moved nothing and its nonce
+    is still free."""
