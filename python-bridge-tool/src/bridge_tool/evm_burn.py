@@ -42,8 +42,8 @@ class EvmBurnMixin:
     chain_id: int
 
     def _require_web3(self) -> Web3:
-        if self.web3 is None or self.account is None:
-            raise EvmClientError("Web3 or the account is not initialized")
+        if self.web3 is None:
+            raise EvmClientError("Web3 instance is not initialized")
         return self.web3
 
     async def send_burn(
@@ -61,6 +61,8 @@ class EvmBurnMixin:
         """
         try:
             web3 = self._require_web3()
+            if self.account is None:
+                raise EvmClientError("Account is not loaded")
             if len(target) != 20:
                 raise EvmClientError(f"Target address must be 20 bytes, got {len(target)}")
             balance = await self.get_token_balance(bridge_contract_address, bridge_contract_abi)
@@ -140,7 +142,11 @@ class EvmBurnMixin:
         """The wNIM balance of `address`, the loaded account by default, in luna."""
         try:
             web3 = self._require_web3()
-            address = web3.to_checksum_address(address or self.account.address)
+            if address is None:
+                if self.account is None:
+                    raise EvmClientError("Account is not loaded")
+                address = self.account.address
+            address = web3.to_checksum_address(address)
             contract = web3.eth.contract(
                 address=web3.to_checksum_address(bridge_contract_address), abi=bridge_contract_abi
             )

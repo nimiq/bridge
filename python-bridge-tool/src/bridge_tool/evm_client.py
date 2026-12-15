@@ -113,10 +113,11 @@ class EvmClient(EvmBurnMixin, EvmMintMixin):
 
         # Initialize connection and account
         self._initialize_web3()
-        self._load_account()
+        if config.evm_private_key:
+            self._load_account()
 
         logger.info(
-            f"EvmClient initialized for account {self.account.address} "
+            f"EvmClient initialized for account {self.account.address if self.account else 'none'} "
             f"on {self.network_config.network_id} (chain_id: {self.chain_id})"
         )
 

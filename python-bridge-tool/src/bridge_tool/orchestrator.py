@@ -8,17 +8,16 @@ import logging
 from typing import Any
 
 from .bridge_monitor_client import BridgeMonitorClient
-from .burn_flow import BurnFlow
 from .config import BridgeConfig
 from .errors import BridgeOrchestratorError
 from .evm_client import EvmClient
-from .lock_flow import LockFlow
 from .nimiq_client import NimiqClient
+from .wallet_flow import WalletFlow
 
 logger = logging.getLogger(__name__)
 
 
-class BridgeOrchestrator(BurnFlow, LockFlow):
+class BridgeOrchestrator(WalletFlow):
     """Orchestrator for coordinating the complete bridge workflow.
 
     This class coordinates all bridge operations by managing the EVM client,

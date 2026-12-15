@@ -336,6 +336,17 @@ class BurnFlow:
         evm_bridge = "0x" + self.config.evm_bridge_address.lower().removeprefix("0x")
         return evm_bridge, nimiq_address_to_bytes(self.config.nimiq_bridge_address)
 
+    async def _require_basic_target(self, nimiq_address: str) -> None:
+        """Refuse to burn to an account that has no key to sign the release."""
+        target = bytes_to_nimiq_address(nimiq_address_to_bytes(nimiq_address))
+        kind = (await self._get_account(target)).get("type")
+        if kind != "basic":
+            raise BridgeOrchestratorError(
+                f"Only a basic account has a key to sign a release, and {nimiq_address} "
+                + (f"is of type {kind}" if kind else "could not be read")
+                + ": the burn would never be released"
+            )
+
     async def _burn_target(self) -> str:
         """The EvmBridge, once the configured Nimiq bridge can release its burns: the EvmBridge
         names that bridge in each record, and that bridge releases the RPC's chain. A burn no
@@ -388,13 +399,7 @@ class BurnFlow:
                     "Nimiq key is another address's. Burn to your own address, or pass --no-release."
                 )
             if not will_release:
-                kind = (await self._get_account(bytes_to_nimiq_address(target))).get("type")
-                if kind != "basic":
-                    raise BridgeOrchestratorError(
-                        f"Only a basic account has a key to sign a release, and {nimiq_address} "
-                        + (f"is of type {kind}" if kind else "could not be read")
-                        + ": the burn would never be released"
-                    )
+                await self._require_basic_target(nimiq_address)
             evm_bridge = await self._burn_target()
             emit(progress, "burn_check", "done")
 
@@ -506,10 +511,13 @@ class BurnFlow:
         attempts: int,
         delay: float,
         progress: ProgressFn | None = None,
+        fetch_attempts: int = 30,
     ) -> ReleaseProof:
         """The relayer's proof against its newest root, once the oracle holds what it computes."""
         for attempt in range(1, attempts + 1):
-            proofs = await self.monitor_client.get_proofs(evm_tx_hash, max_attempts=30, delay=2.0)
+            proofs = await self.monitor_client.get_proofs(
+                evm_tx_hash, max_attempts=fetch_attempts, delay=2.0
+            )
             served = proofs[choose([p.record for p in proofs])]
             proof = ReleaseProof(served.record, served.path, served.oracle_index)
             if attempt == 1:

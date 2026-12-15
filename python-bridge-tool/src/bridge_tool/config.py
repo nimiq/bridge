@@ -95,18 +95,22 @@ class BridgeConfig:
     # The EVM chain the bridge is on; by default the network's Polygon chain.
     evm_chain: str | None = None
 
-    def validate(self) -> None:
+    def validate(self, require_keys: bool = True) -> None:
         """Validate all configuration fields.
 
         Validates that all required fields are present and have valid values.
         Checks URL formats, private key formats, network IDs, and contract addresses.
+
+        Args:
+            require_keys: Whether the private keys are needed. Without them the clients only
+                read the chains, and somebody else signs (`wallet_flow`).
 
         Raises:
             ConfigurationError: If any validation check fails, with a message
                 indicating which field is invalid and why.
         """
         # Validate required fields are present
-        self._validate_required_fields()
+        self._validate_required_fields(require_keys)
 
         # Validate URLs
         self._validate_url(self.nimiq_rpc_url, "nimiq_rpc_url")
@@ -114,8 +118,9 @@ class BridgeConfig:
         self._validate_url(self.bridge_monitor_url, "bridge_monitor_url")
 
         # Validate private keys
-        self._validate_private_key(self.nimiq_private_key, "nimiq_private_key")
-        self._validate_private_key(self.evm_private_key, "evm_private_key")
+        if require_keys:
+            self._validate_private_key(self.nimiq_private_key, "nimiq_private_key")
+            self._validate_private_key(self.evm_private_key, "evm_private_key")
 
         # Validate network ID
         self._validate_network_id()
@@ -149,16 +154,19 @@ class BridgeConfig:
         # Validate log level
         self._validate_log_level()
 
-    def _validate_required_fields(self) -> None:
+    def _validate_required_fields(self, require_keys: bool = True) -> None:
         """Validate that all required fields are present and non-empty."""
         required_fields = [
             ("nimiq_rpc_url", self.nimiq_rpc_url),
             ("evm_rpc_url", self.evm_rpc_url),
             ("bridge_monitor_url", self.bridge_monitor_url),
             ("network_id", self.network_id),
-            ("nimiq_private_key", self.nimiq_private_key),
-            ("evm_private_key", self.evm_private_key),
         ]
+        if require_keys:
+            required_fields += [
+                ("nimiq_private_key", self.nimiq_private_key),
+                ("evm_private_key", self.evm_private_key),
+            ]
 
         for field_name, field_value in required_fields:
             if not field_value or (isinstance(field_value, str) and not field_value.strip()):
@@ -305,11 +313,13 @@ class BridgeConfig:
             )
 
     @classmethod
-    def from_file(cls, path: str) -> "BridgeConfig":
+    def from_file(cls, path: str, require_keys: bool = True) -> "BridgeConfig":
         """Load configuration from a TOML file.
 
         Args:
             path: Path to the TOML configuration file
+            require_keys: Whether to read the private keys. If not, keys in the file are
+                ignored, so the caller never holds them.
 
         Returns:
             BridgeConfig instance with loaded configuration
@@ -351,7 +361,7 @@ class BridgeConfig:
             evm_chain = network.get("evm_chain") or None
 
             # Private keys
-            keys = data.get("keys", {})
+            keys = data.get("keys", {}) if require_keys else {}
             nimiq_private_key = keys.get("nimiq_private_key", "")
             evm_private_key = keys.get("evm_private_key", "")
 
@@ -406,7 +416,7 @@ class BridgeConfig:
             )
 
             # Validate the configuration
-            config.validate()
+            config.validate(require_keys)
 
             return config
 

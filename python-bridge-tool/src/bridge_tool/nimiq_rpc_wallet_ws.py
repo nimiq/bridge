@@ -259,6 +259,11 @@ class NimiqWalletRPC:
 
         return int(height)
 
+    async def get_policy_constants(self) -> dict:
+        """The node's policy: batch and epoch lengths and the genesis height, camelCase keys."""
+        result = await self._call("getPolicyConstants", [])
+        return dict(result.get("data", result))
+
     async def get_account(self, address: str) -> dict:
         """Get account information including balance.
 

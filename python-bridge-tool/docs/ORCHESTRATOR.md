@@ -222,3 +222,21 @@ The orchestrator requires:
 ## See Also
 
 - [Examples](../examples/)
+
+## Transfers signed by somebody else
+
+With `BridgeConfig.from_file(path, require_keys=False)` the orchestrator holds no key: it reads the
+chains, and a user's own wallet signs. `wallet_flow.py` splits the transfers into single steps for
+that, which answer at once instead of waiting:
+
+| Method | |
+|---|---|
+| `prepare_lock`, `prepare_release` | What the Nimiq Hub's `signBridgeLock` and `signBridgeRelease` take |
+| `prepare_mint`, `prepare_burn` | The EVM call the wallet sends |
+| `send_lock`, `send_release` | Push the signed Nimiq transaction |
+| `lock_state`, `burn_state` | How far a transfer is: one of `LOCK_PHASES` or `BURN_PHASES` |
+| `list_locks`, `list_burns` | The bridge's transfers, whoever made them |
+
+They run the same checks as the flows, but they do not know what a user has signed and not redeemed
+yet. The caller has to keep two open transfers to one destination apart: they would share a nonce.
+[`web-app`](../../web-app) is such a caller.

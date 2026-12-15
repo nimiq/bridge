@@ -253,6 +253,31 @@ class LockFlow:
                 )
             await asyncio.sleep(_HEADER_POLL_SECONDS)
 
+    async def _mint_destination(self, tx_hash: str, lock: Lock, target: LockTarget) -> str:
+        """The address `lock` mints to, refused unless it names this bridge and is next there."""
+        if not target.binds(lock):
+            raise BridgeOrchestratorError(
+                f"Lock {tx_hash} names chain {lock.evm_chain_id} and bridge "
+                f"0x{lock.evm_bridge.hex()}, not the configured bridge; it cannot mint here"
+            )
+        if lock.destination == bytes(20):
+            # `lock` refuses one, but another wallet may make it. The bridge never mints it.
+            raise BridgeOrchestratorError(f"Lock {tx_hash} is to the zero address: it never mints")
+        destination = Web3.to_checksum_address(lock.destination)
+
+        on_chain = await self.evm_client.get_mint_nonce(target.evm_bridge, destination)
+        if lock.nonce <= on_chain:
+            raise BridgeOrchestratorError(
+                f"{destination} already consumed nonce {lock.nonce}: this lock was minted, or "
+                "another lock with the same nonce was"
+            )
+        if lock.nonce > on_chain + 1:
+            raise BridgeOrchestratorError(
+                f"Lock {tx_hash} has nonce {lock.nonce}, but {destination} is at nonce "
+                f"{on_chain}: the lock with nonce {on_chain + 1} must mint first"
+            )
+        return destination
+
     async def _mint_call(
         self, target: LockTarget, proven: ProvenLock, state: OracleState | None = None
     ) -> MintCall:
@@ -296,13 +321,7 @@ class LockFlow:
         `LOCK_STEPS`.
         """
         emit(progress, "lock_check", "start", destination=evm_destination, value_luna=value_luna)
-        if not validate_eth_address(evm_destination):
-            raise BridgeOrchestratorError(f"Invalid EVM address: {evm_destination}")
-        destination = Web3.to_checksum_address(evm_destination)
-        destination_bytes = eth_address_to_bytes(destination)
-        if destination_bytes == bytes(20):
-            # The bridge never mints to it, so the lock's NIM would stay locked.
-            raise BridgeOrchestratorError("A lock to the zero address can never be minted")
+        destination = self._lock_destination(evm_destination)
         target = await self._lock_target()
         emit(progress, "lock_check", "done", destination=destination)
 
@@ -317,7 +336,7 @@ class LockFlow:
             recipient_address=target.nimiq_bridge,
             recipient_data=build_lock_recipient_data(
                 nonce,
-                destination_bytes,
+                eth_address_to_bytes(destination),
                 target.evm_chain_id,
                 eth_address_to_bytes(target.evm_bridge),
             ),
@@ -381,6 +400,17 @@ class LockFlow:
                 f"{_proof_deadline(oracle, proven.final_at, head)}"
             )
         return result
+
+    @staticmethod
+    def _lock_destination(evm_destination: str) -> str:
+        """The checksummed address a lock is for, refused if the bridge could never mint to it."""
+        if not validate_eth_address(evm_destination):
+            raise BridgeOrchestratorError(f"Invalid EVM address: {evm_destination}")
+        destination = Web3.to_checksum_address(evm_destination)
+        if eth_address_to_bytes(destination) == bytes(20):
+            # The bridge never mints to it, so the lock's NIM would stay locked.
+            raise BridgeOrchestratorError("A lock to the zero address can never be minted")
+        return destination
 
     async def _broadcast_lock(
         self, raw_tx: bytes, tx_hash: str, on_sent: Callable[[str], None] | None
@@ -463,27 +493,7 @@ class LockFlow:
         # node has not pruned it.
         proven = await self._prove_lock(tx_hash, target, oracle, wait_for_header=False)
         lock = proven.lock
-        if not target.binds(lock):
-            raise BridgeOrchestratorError(
-                f"Lock {tx_hash} names chain {lock.evm_chain_id} and bridge "
-                f"0x{lock.evm_bridge.hex()}, not the configured bridge; it cannot mint here"
-            )
-        if lock.destination == bytes(20):
-            # `lock` refuses one, but another wallet may make it. The bridge never mints it.
-            raise BridgeOrchestratorError(f"Lock {tx_hash} is to the zero address: it never mints")
-        destination = Web3.to_checksum_address(lock.destination)
-
-        on_chain = await self.evm_client.get_mint_nonce(target.evm_bridge, destination)
-        if lock.nonce <= on_chain:
-            raise BridgeOrchestratorError(
-                f"{destination} already consumed nonce {lock.nonce}: this lock was minted, or "
-                "another lock with the same nonce was"
-            )
-        if lock.nonce > on_chain + 1:
-            raise BridgeOrchestratorError(
-                f"Lock {tx_hash} has nonce {lock.nonce}, but {destination} is at nonce "
-                f"{on_chain}: the lock with nonce {on_chain + 1} must mint first"
-            )
+        destination = await self._mint_destination(tx_hash, lock, target)
 
         account = self.evm_client.address
         if (authorize or signature is None) and account != destination:

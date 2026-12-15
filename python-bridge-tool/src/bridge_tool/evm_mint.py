@@ -319,15 +319,20 @@ class EvmMintMixin:
         signed = self.account.sign_typed_data(typed["domain"], typed["types"], typed["message"])
         return bytes(signed.signature)
 
-    async def preflight_mint(self, bridge_address: str, call: MintCall) -> None:
-        """Run `mint` from the loaded account, the lock's destination, as an `eth_call`.
+    async def preflight_mint(
+        self, bridge_address: str, call: MintCall, sender: str | None = None
+    ) -> None:
+        """Run `mint` from `sender`, the lock's destination, as an `eth_call`; by default from the
+        loaded account.
 
-        It needs no signature, so it checks a lock before its destination authorizes a sponsor.
+        It needs no signature, so it checks a lock before its destination signs anything.
         """
-        if self.account is None:
-            raise EvmClientError("Account is not loaded")
+        if sender is None:
+            if self.account is None:
+                raise EvmClientError("Account is not loaded")
+            sender = self.account.address
         contract = self._bridge(bridge_address)
-        _preflight(contract.functions.mint(*call.args()), self.account.address)
+        _preflight(contract.functions.mint(*call.args()), sender)
 
     async def send_mint(
         self,
