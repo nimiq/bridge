@@ -11,6 +11,7 @@ const VIEWS = ["transfer", "status", "settings", "history"];
 const ON_SHOW = {
   status: () => status.refresh(),
   settings: () => settings.refresh(),
+  transfer: () => transfer.refresh(),
   history: () => history.refresh(),
 };
 

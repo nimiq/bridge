@@ -1,30 +1,31 @@
 // The relay track.
 //
 // Steps sit in the lane of the system they touch — Nimiq left, relayer/local
-// centre, Polygon right — so the shape of a transfer is visible before you read
-// a word. A mint drifts left to right; a burn zigzags, which is true of a burn.
+// centre, the EVM chain right — so the shape of a transfer is visible before you read
+// a word.
 // The connector between two lanes gradients from one chain's colour to the
 // other, making the handoff read as a crossing.
 
 import {
   chainOfField,
   duration,
-  explorerUrl,
   fieldLabel,
   formatValue,
-  isDisplayable,
-  shorten,
+  hashNodes,
 } from "./format.js";
 
-const LANES = { nimiq: 1, local: 2, relay: 2, polygon: 3 };
+const LANES = { nimiq: 1, local: 2, relay: 2, evm: 3 };
 const CHAIN_COLOR = {
   nimiq: "var(--nimiq)",
   local: "var(--relay)",
   relay: "var(--relay)",
-  polygon: "var(--polygon)",
+  evm: "var(--evm)",
 };
 
 let gradientSeq = 0;
+
+/** The EVM chain of the job on the track, for explorer links. */
+let evm = null;
 
 function laneOf(chain) {
   return LANES[chain] ?? 2;
@@ -71,31 +72,8 @@ function buildDataRow(key, value) {
   dt.textContent = fieldLabel(key);
 
   const dd = document.createElement("dd");
-  const chain = chainOfField(key);
-  const isHash = key.endsWith("_tx_hash") || key === "merkle_root";
-
-  if (isHash) {
-    const url = chain ? explorerUrl(chain, value) : null;
-    if (url) {
-      const link = document.createElement("a");
-      link.href = url;
-      link.target = "_blank";
-      link.rel = "noreferrer noopener";
-      link.textContent = shorten(value);
-      dd.append(link);
-    } else {
-      dd.append(document.createTextNode(shorten(value)));
-    }
-    const copy = document.createElement("button");
-    copy.type = "button";
-    copy.className = "copy";
-    copy.textContent = "copy";
-    copy.addEventListener("click", async () => {
-      await navigator.clipboard?.writeText(String(value));
-      copy.textContent = "copied";
-      setTimeout(() => (copy.textContent = "copy"), 1200);
-    });
-    dd.append(copy);
+  if (key.endsWith("_tx_hash")) {
+    dd.append(...hashNodes(chainOfField(key), value, evm));
   } else {
     dd.textContent = formatValue(key, value);
   }
@@ -108,7 +86,7 @@ function buildDataRow(key, value) {
  * Rebuilding on every event would drop a text selection mid-copy of a hash.
  */
 function syncData(card, state) {
-  const entries = Object.entries(state.data ?? {}).filter(([k, v]) => isDisplayable(k, v));
+  const entries = Object.entries(state.data ?? {}).filter(([, v]) => v != null && v !== "");
   const existing = card.querySelector(".step__data");
 
   if (!entries.length) {
@@ -241,10 +219,12 @@ export function updateAll(root, plan, states) {
  * for incremental changes.
  *
  * @param {HTMLElement} root
- * @param {Array} plan  step specs from /api/limits
+ * @param {Array} plan  the job's step specs
  * @param {Map}   states  key -> {state, data, logs, startedAt, endedAt}
+ * @param {object} evmChain  the job's EVM chain metadata
  */
-export function renderTrack(root, plan, states) {
+export function renderTrack(root, plan, states, evmChain) {
+  evm = evmChain;
   root.replaceChildren();
   gradientSeq = 0;
 

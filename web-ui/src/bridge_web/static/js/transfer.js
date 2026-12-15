@@ -1,8 +1,31 @@
-// The transfer view: start a mint or burn, then follow it step by step.
+// The transfer view: start a transfer or finish an earlier one, then follow it
+// step by step.
 
 import * as api from "./api.js";
-import { duration, nim } from "./format.js";
+import { accounts, onConfig } from "./context.js";
+import { duration, hashNodes, lunaToNim, parseNim, routeLabel } from "./format.js";
+import * as pending from "./pending.js";
+import * as status from "./status.js";
 import { renderTrack, tickTrack, updateAll, updateStep } from "./track.js";
+
+const STATE_WORDS = {
+  running: "Running",
+  succeeded: "Completed",
+  waiting: "Waiting for the bridge",
+  failed: "Failed",
+  cancelled: "Cancelled",
+};
+
+/** What each direction's form sends, and who can redeem it. */
+const DIRECTIONS = {
+  lock: { field: "evm_address", account: "evm", redeem: "mint", balance: ["nimiq", "balance_luna"] },
+  burn: {
+    field: "nimiq_address",
+    account: "nimiq",
+    redeem: "release",
+    balance: ["evm", "wnim_balance_luna"],
+  },
+};
 
 const els = {};
 let limits = null;
@@ -23,54 +46,96 @@ function setAlert(message, tone = "error") {
   els.alert.dataset.tone = tone;
 }
 
-function formsDisabled(disabled) {
-  for (const form of [els.mint, els.burn]) {
-    form.querySelector("button.go").disabled = disabled;
-    form.querySelector("button.go").textContent = disabled ? "Bridge busy" : "Start transfer";
+function setBusy(busy) {
+  for (const form of [els.lock, els.burn, els.finish]) {
+    const button = form.querySelector("button.go");
+    button.disabled = busy;
+    button.textContent = busy ? "Bridge busy" : button.dataset.label;
+  }
+  pending.setBusy(busy);
+}
+
+// ── The forms ────────────────────────────────────────────────────────
+// The server checks all of this too; checking here makes a mistake cost a
+// glance rather than a round trip.
+
+const compact = (address) => address.replace(/\s/g, "").toLowerCase();
+
+/**
+ * Only the destination's own key can redeem a transfer. To this server's own
+ * address it does so by itself; to anyone else's it can only send, which the
+ * user has to say they mean.
+ */
+function syncDestination(kind) {
+  const { field, account } = DIRECTIONS[kind];
+  const form = els[kind];
+  const own = accounts()?.[account];
+  const value = form.elements[field].value.trim();
+  const foreign = Boolean(value) && (!own || compact(value) !== compact(own));
+
+  form.querySelector('[data-role="foreign"]').hidden = !foreign;
+  if (!foreign) form.elements.foreign.checked = false;
+  const button = form.querySelector("button.go");
+  button.dataset.label = foreign
+    ? kind === "lock"
+      ? "Lock only"
+      : "Burn only"
+    : "Start transfer";
+  if (!button.disabled) button.textContent = button.dataset.label;
+  return foreign;
+}
+
+/** Fill in the own address, unless the user has typed another. */
+function prefillDestinations() {
+  for (const [kind, { field, account }] of Object.entries(DIRECTIONS)) {
+    const input = els[kind].elements[field];
+    const own = accounts()?.[account] ?? "";
+    if (!input.value || input.value === input.dataset.own) input.value = own;
+    input.dataset.own = own;
+    syncDestination(kind);
   }
 }
 
-// ── Client-side guards ───────────────────────────────────────────────
-// The server enforces these too; these exist so a mistake costs a glance
-// rather than a round trip.
+function showBalances(current) {
+  for (const [kind, { balance }] of Object.entries(DIRECTIONS)) {
+    const luna = current[balance[0]]?.[balance[1]];
+    els[kind].querySelector('[data-role="balance"]').textContent =
+      luna == null ? "NIM" : `${lunaToNim(luna)} available`;
+  }
+}
 
 function validate(form, kind) {
+  const { field } = DIRECTIONS[kind];
   const note = form.querySelector('[data-role="hint"]');
-  const amountInput = form.querySelector('[name="amount"]');
-  const addressInput = form.querySelector("input:not([name='amount'])");
+  const { amount: amountInput, [field]: addressInput, foreign: foreignInput } = form.elements;
   note.textContent = "";
   amountInput.removeAttribute("aria-invalid");
   addressInput.removeAttribute("aria-invalid");
 
+  const reject = (input, message) => {
+    input.setAttribute("aria-invalid", "true");
+    note.textContent = message;
+    return null;
+  };
+
   const address = addressInput.value.trim();
-  if (!address) {
-    addressInput.setAttribute("aria-invalid", "true");
-    note.textContent = "Enter a destination address.";
-    return null;
+  if (!address) return reject(addressInput, "Enter a destination address.");
+
+  const luna = parseNim(amountInput.value);
+  if (luna === null) return reject(amountInput, "Enter an amount in NIM, with up to 5 decimals.");
+  if (limits && luna < BigInt(limits.min_amount_luna)) {
+    return reject(amountInput, `The smallest amount is ${lunaToNim(limits.min_amount_luna)}.`);
+  }
+  if (limits && luna > BigInt(limits.max_amount_luna)) {
+    return reject(amountInput, `The largest amount is ${lunaToNim(limits.max_amount_luna)}.`);
   }
 
-  const amount = Number(amountInput.value);
-  if (!amountInput.value.trim() || Number.isNaN(amount) || amount <= 0) {
-    amountInput.setAttribute("aria-invalid", "true");
-    note.textContent = "Enter an amount greater than zero.";
+  const foreign = syncDestination(kind);
+  if (foreign && !foreignInput.checked) {
+    note.textContent = "Confirm that the address is someone else's, or use your own.";
     return null;
   }
-  if (limits && amount < limits.min_amount_nim) {
-    amountInput.setAttribute("aria-invalid", "true");
-    note.textContent = `The smallest transferable amount is ${nim(limits.min_amount_nim)}.`;
-    return null;
-  }
-  if (kind === "burn" && limits && amount > limits.max_burn_nim) {
-    amountInput.setAttribute("aria-invalid", "true");
-    note.textContent =
-      `One burn can carry at most ${nim(limits.max_burn_nim)} — ` +
-      "the Nimiq release step reads the amount as a 64-bit number. Split it up.";
-    return null;
-  }
-
-  return kind === "mint"
-    ? { eth_address: address, amount }
-    : { nimiq_address: address, amount };
+  return { [field]: address, amount: amountInput.value.trim(), redeem: !foreign };
 }
 
 // ── Following a job ──────────────────────────────────────────────────
@@ -109,51 +174,55 @@ function currentStepKey() {
   return null;
 }
 
-function markUnfinishedAsFailed() {
+function showSent(hash) {
+  els.sent.hidden = !hash;
+  els.sent.replaceChildren();
+  if (!hash) return;
+  const chain = job.kind === "lock" ? "nimiq" : "evm";
+  const label = job.kind === "lock" ? "Locked in" : "Burned in";
+  els.sent.append(`${label} `, ...hashNodes(chain, hash, job.evm));
+}
+
+function finish(outcome, message) {
+  job = { ...job, status: outcome };
   for (const entry of states.values()) {
     if (entry.state === "active") {
-      entry.state = "failed";
+      entry.state = outcome === "waiting" ? "waiting" : "failed";
       entry.endedAt = Date.now() / 1000;
     }
   }
-}
-
-function finish(status, message) {
-  job = { ...job, status };
-  if (status !== "succeeded") markUnfinishedAsFailed();
-  els.state.textContent = { succeeded: "Completed", failed: "Failed", cancelled: "Cancelled" }[
-    status
-  ];
-  els.state.dataset.state = status;
+  els.state.textContent = STATE_WORDS[outcome];
+  els.state.dataset.state = outcome;
   els.cancel.hidden = true;
-  setAlert(message ?? null, status === "succeeded" ? "ok" : "error");
-  formsDisabled(false);
+  setAlert(message, outcome === "succeeded" || outcome === "waiting" ? "ok" : "error");
+  setBusy(false);
   stopTicker();
   // An outcome can change several steps at once, but still patch rather than
   // rebuild — the user may be reading the log of the step that just failed.
   updateAll(els.track, plan, states);
   tickTrack(els.track, plan, states);
+  pending.refresh();
+  status.refresh(true);
+}
+
+function doneMessage() {
+  const redeemed = job.params.redeem !== false;
+  if (redeemed) return "Transfer complete.";
+  const verb = DIRECTIONS[job.kind].redeem;
+  return `Sent. The destination's owner can now ${verb} it with their own key and the hash above.`;
 }
 
 function startTicker() {
   stopTicker();
   ticker = setInterval(() => {
     tickTrack(els.track, plan, states);
-    if (job?.status === "running") {
-      els.elapsed.textContent = duration(Date.now() / 1000 - job.started_at);
-    }
+    els.elapsed.textContent = duration(Date.now() / 1000 - job.started_at);
   }, 1000);
 }
 
 function stopTicker() {
   if (ticker) clearInterval(ticker);
   ticker = null;
-}
-
-/** Full rebuild. Only on attach — see renderTrack's note. */
-function rebuild() {
-  renderTrack(els.track, plan, states);
-  tickTrack(els.track, plan, states);
 }
 
 function attach(newJob) {
@@ -164,63 +233,93 @@ function attach(newJob) {
 
   els.run.hidden = false;
   els.empty.hidden = true;
-  els.kind.textContent =
-    newJob.kind === "mint" ? "Nimiq → Polygon" : "Polygon → Nimiq";
-  els.state.textContent = "Running";
+  els.kind.textContent = routeLabel(job.kind, job.evm.label);
+  els.state.textContent = STATE_WORDS.running;
   els.state.dataset.state = "running";
   els.cancel.hidden = false;
+  showSent(job.sent_hash);
   setAlert(null);
-  formsDisabled(true);
-  rebuild();
+  setBusy(true);
+  // Full rebuild. Only on attach — see renderTrack's note.
+  renderTrack(els.track, plan, states, job.evm);
   startTicker();
 
   stopFollowing = api.followJob(newJob.id, {
     step: applyStep,
     log: applyLog,
-    done: () => finish("succeeded", "Transfer complete."),
-    error: (event) =>
-      finish(event.cancelled ? "cancelled" : "failed", event.message),
-    disconnected: () => {
-      // EventSource retries on its own and the server replays from
-      // Last-Event-ID, so this is informational, not terminal.
-      if (job?.status === "running") setAlert("Reconnecting to the event stream…", "ok");
-    },
+    sent: (event) => showSent(event.tx_hash),
+    done: () => finish("succeeded", doneMessage()),
+    stopped: (event) => finish(event.status, event.message),
+    connected: () => setAlert(null),
+    // EventSource retries on its own and the server replays from
+    // Last-Event-ID, so this is informational, not terminal.
+    disconnected: () => setAlert("Reconnecting to the event stream…", "ok"),
+    lost: () =>
+      finish(
+        "failed",
+        "The server was restarted while this ran. If it was sent, it is listed as unfinished.",
+      ),
   });
 }
 
-async function submit(event, kind) {
-  event.preventDefault();
-  const form = event.currentTarget;
-  const payload = validate(form, kind);
-  if (!payload) return;
-
+async function start(kind, values) {
   setAlert(null);
-  form.querySelector("button.go").disabled = true;
+  setBusy(true);
   try {
-    const started = kind === "mint" ? await api.startMint(payload) : await api.startBurn(payload);
-    attach(started);
+    attach(await api.startJob(kind, values));
   } catch (error) {
     setAlert(error.message);
-    formsDisabled(false);
+    setBusy(false);
   }
 }
 
 // ── Public ───────────────────────────────────────────────────────────
 
+export const refresh = () => pending.refresh();
+
 export async function init() {
-  els.mint = document.getElementById("form-mint");
+  els.lock = document.getElementById("form-lock");
   els.burn = document.getElementById("form-burn");
+  els.finish = document.getElementById("form-finish");
   els.alert = document.getElementById("transfer-alert");
   els.run = document.getElementById("run");
   els.empty = document.getElementById("run-empty");
   els.track = document.getElementById("track");
+  els.sent = document.getElementById("run-sent");
   els.kind = els.run.querySelector('[data-role="kind"]');
   els.state = els.run.querySelector('[data-role="state"]');
   els.elapsed = els.run.querySelector('[data-role="elapsed"]');
   els.cancel = els.run.querySelector('[data-role="cancel"]');
 
-  els.mint.addEventListener("submit", (e) => submit(e, "mint"));
-  els.burn.addEventListener("submit", (e) => submit(e, "burn"));
+  for (const form of [els.lock, els.burn, els.finish]) {
+    const button = form.querySelector("button.go");
+    button.dataset.label = button.textContent;
+  }
+
+  for (const kind of Object.keys(DIRECTIONS)) {
+    const form = els[kind];
+    form.addEventListener("submit", (event) => {
+      event.preventDefault();
+      const values = validate(form, kind);
+      if (values) start(kind, values);
+    });
+    form.elements[DIRECTIONS[kind].field].addEventListener("input", () => syncDestination(kind));
+  }
+
+  const syncFinish = () => {
+    els.finish.querySelector('[data-role="self-relay"]').hidden =
+      els.finish.elements.kind.value !== "release";
+  };
+  els.finish.elements.kind.addEventListener("change", syncFinish);
+  syncFinish();
+  els.finish.addEventListener("submit", (event) => {
+    event.preventDefault();
+    const { kind, tx_hash: hash, self_relay: selfRelay } = els.finish.elements;
+    const values = { tx_hash: hash.value.trim() };
+    if (kind.value === "release") values.self_relay = selfRelay.checked;
+    start(kind.value, values);
+  });
+
   els.cancel.addEventListener("click", async () => {
     els.cancel.disabled = true;
     try {
@@ -231,6 +330,12 @@ export async function init() {
       els.cancel.disabled = false;
     }
   });
+
+  pending.init(start);
+  onConfig(prefillDestinations);
+  onConfig(pending.refresh);
+  status.onStatus(showBalances);
+  prefillDestinations();
 
   try {
     limits = await api.getLimits();

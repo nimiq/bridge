@@ -1,12 +1,21 @@
 // Status view, and the health strip in the masthead.
 
 import * as api from "./api.js";
-import { count, setNetwork, shorten, weiToNative, weiToWnim } from "./format.js";
+import { count, lunaToNim, shorten, weiToNative } from "./format.js";
 
-/** How far the EVM oracle may trail the Nimiq head before a mint is at risk. */
-const ORACLE_LAG_WARN = 1000;
+/**
+ * How far the EVM oracle may trail the Nimiq head beyond the distance between two headers it
+ * stores, before the relayer is behind. That distance is a minute or half a day, by chain.
+ */
+const ORACLE_LAG_SLACK = 1000;
 
 let latest = null;
+const listeners = new Set();
+
+/** Be told of every status read while the server is configured. */
+export function onStatus(listener) {
+  listeners.add(listener);
+}
 
 function row(dl, label, value, tone) {
   const dt = document.createElement("dt");
@@ -25,7 +34,10 @@ function system(chain, name, up, rows) {
 
   const heading = document.createElement("h3");
   heading.className = "system__name";
-  heading.innerHTML = `${name}<span class="system__state">${up ? "reachable" : "unreachable"}</span>`;
+  const state = document.createElement("span");
+  state.className = "system__state";
+  state.textContent = up ? "reachable" : "unreachable";
+  heading.append(name, state);
 
   const dl = document.createElement("dl");
   dl.className = "kv";
@@ -37,10 +49,11 @@ function system(chain, name, up, rows) {
 
 /** Oracle lag is the number that silently breaks mints, so compute it once. */
 function oracleLag(status) {
-  const head = status.nimiq?.block_height;
-  const ingested = status.polygon?.oracle_latest_height;
+  const head = status.nimiq.block_height;
+  const { oracle_latest_height: ingested, oracle_header_interval: interval } = status.evm;
   if (head == null || ingested == null) return null;
-  return head - ingested;
+  const blocks = head - ingested;
+  return { blocks, behind: blocks > interval + ORACLE_LAG_SLACK };
 }
 
 function renderHealth(status) {
@@ -53,28 +66,76 @@ function renderHealth(status) {
     node.querySelector(".health__value").textContent = value;
   };
 
-  const connections = status.connections ?? {};
-  set("nimiq", connections.nimiq, count(status.nimiq?.block_height));
-  set("relay", connections.monitor, count(status.relayer?.event_count));
-  set("polygon", connections.polygon, count(status.polygon?.block_height));
+  set("nimiq", status.connections.nimiq, count(status.nimiq.block_height));
+  set("relay", status.connections.relay, count(status.relayer.submitted_height));
+  set("evm", status.connections.evm, count(status.evm.block_height));
 
   const lag = oracleLag(status);
   const badge = strip.querySelector('[data-field="oracle-lag"]');
-  const behind = lag != null && lag > ORACLE_LAG_WARN;
-  badge.hidden = !behind;
-  if (behind) badge.textContent = `Oracle ${count(lag)} blocks behind`;
+  badge.hidden = !lag?.behind;
+  if (lag?.behind) badge.textContent = `Oracle ${count(lag.blocks)} blocks behind`;
+}
+
+/** One alarm row per failed probe of a system. */
+function errorRows(status, ...probes) {
+  return probes
+    .filter((probe) => status.errors[probe])
+    .map((probe) => ["Error", status.errors[probe], "alarm"]);
+}
+
+function relayerRows(relayer) {
+  const stalled = relayer.evm_finality_stalled;
+  const alarms = relayer.deep_reorg_alarms ?? [];
+  return [
+    ["Headers relayed to", count(relayer.submitted_height)],
+    ["Headers to go", count(relayer.backlog)],
+    ["Burns relayed", count(relayer.record_count)],
+    ["EVM scanned to", count(relayer.evm_scanned_block)],
+    [
+      "EVM finality lag",
+      relayer.evm_finality_lag == null
+        ? "—"
+        : `${count(relayer.evm_finality_lag)} blocks${stalled ? ", stalled" : ""}`,
+      stalled ? "alarm" : null,
+    ],
+    ...alarms.map((alarm) => ["Reorg", `Final block ${count(alarm.block)} changed`, "alarm"]),
+    ...relayer.mismatches.map((mismatch) => ["Wrong bridge", mismatch, "alarm"]),
+  ];
+}
+
+function evmRows(status, lag) {
+  const { evm } = status;
+  const wrongChain = evm.served_chain_id != null && evm.served_chain_id !== evm.chain_id;
+  return [
+    ["Head block", count(evm.block_height)],
+    [
+      "Chain id",
+      wrongChain ? `${evm.served_chain_id}, expected ${evm.chain_id}` : String(evm.chain_id),
+      wrongChain ? "alarm" : null,
+    ],
+    ["Oracle at", count(evm.oracle_latest_height)],
+    ...(lag
+      ? [["Oracle lag", `${count(lag.blocks)} blocks`, lag.behind ? "alarm" : null]]
+      : []),
+    ...(evm.oracle_header_interval != null
+      ? [["Stores every", `${count(evm.oracle_header_interval)} blocks`]]
+      : []),
+    ["Account", shorten(evm.account, 10, 8)],
+    ["Gas balance", weiToNative(evm.native_balance_wei, evm.native_symbol)],
+    ["wNIM held", lunaToNim(evm.wnim_balance_luna, "wNIM")],
+  ];
 }
 
 export function render(status) {
-  latest = status;
-  setNetwork(status.network_id);
-
   const systems = document.getElementById("systems");
   const contracts = document.getElementById("status-contracts");
   systems.replaceChildren();
   contracts.replaceChildren();
+  contracts.hidden = !status.configured;
 
   if (!status.configured) {
+    latest = null;
+    document.getElementById("health").hidden = true;
     const notice = document.createElement("p");
     notice.className = "alert";
     notice.textContent = `Not configured: ${status.error}`;
@@ -82,44 +143,26 @@ export function render(status) {
     return;
   }
 
+  latest = status;
+  for (const listener of listeners) listener(status);
   renderHealth(status);
-  const connections = status.connections ?? {};
-  const errors = status.errors ?? {};
-  const lag = oracleLag(status);
+  const { connections, nimiq, endpoints } = status;
 
   systems.append(
     system("nimiq", "Nimiq", connections.nimiq, [
-      ["Head block", count(status.nimiq?.block_height)],
-      ["Endpoint", shorten(status.endpoints?.nimiq_rpc_url, 24, 10)],
-      ...(errors.nimiq ? [["Error", errors.nimiq, "alarm"]] : []),
+      ["Head block", count(nimiq.block_height)],
+      ["Account", shorten(nimiq.account, 9, 9)],
+      ["Balance", lunaToNim(nimiq.balance_luna)],
+      ["Endpoint", shorten(endpoints.nimiq_rpc_url, 24, 10)],
+      ...errorRows(status, "nimiq", "nimiq_balance"),
     ]),
-  );
-
-  systems.append(
-    system("relay", "Relayer", connections.monitor, [
-      ["Nimiq head seen", count(status.relayer?.last_seen_nimiq_head_block)],
-      ["Burns seen", count(status.relayer?.incoming_events_count)],
-      [
-        "Burns relayed",
-        count(status.relayer?.relayed_events_count),
-        status.relayer?.incoming_events_count > 0 && !status.relayer?.relayed_events_count
-          ? "alarm"
-          : null,
-      ],
-      ["Tree size", count(status.relayer?.event_count)],
-      ...(errors.relayer ? [["Error", errors.relayer, "alarm"]] : []),
+    system("relay", "Relayer", connections.relay, [
+      ...relayerRows(status.relayer),
+      ...errorRows(status, "relayer"),
     ]),
-  );
-
-  systems.append(
-    system("polygon", "Polygon", connections.polygon, [
-      ["Head block", count(status.polygon?.block_height)],
-      ["Oracle at", count(status.polygon?.oracle_latest_height)],
-      ...(lag != null ? [["Oracle lag", `${count(lag)} blocks`, lag > ORACLE_LAG_WARN ? "alarm" : null]] : []),
-      ["Account", shorten(status.polygon?.account, 10, 8)],
-      ["Gas balance", weiToNative(status.polygon?.native_balance_wei)],
-      ["wNIM held", weiToWnim(status.polygon?.wnim_balance)],
-      ...(errors.polygon ? [["Error", errors.polygon, "alarm"]] : []),
+    system("evm", status.evm.label, connections.evm, [
+      ...evmRows(status, oracleLag(status)),
+      ...errorRows(status, "evm", "wnim_balance", "evm_oracle"),
     ]),
   );
 
@@ -128,12 +171,12 @@ export function render(status) {
   title.textContent = "Contracts";
   const dl = document.createElement("dl");
   dl.className = "kv";
-  const c = status.contracts ?? {};
+  const c = status.contracts;
   row(dl, "Nimiq oracle", c.nimiq_oracle_address ?? "not set");
   row(dl, "Nimiq bridge", c.nimiq_bridge_address ?? "not set");
-  row(dl, "Polygon oracle", c.polygon_oracle_address ?? "not set");
-  row(dl, "Polygon bridge", c.polygon_bridge_address ?? "not set");
-  row(dl, "Network", status.network_id ?? "—");
+  row(dl, "EVM oracle", c.evm_oracle_address ?? "not set");
+  row(dl, "EVM bridge", c.evm_bridge_address ?? "not set");
+  row(dl, "Nimiq network", status.network_id);
   contracts.append(title, dl);
 }
 

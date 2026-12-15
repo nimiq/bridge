@@ -26,7 +26,7 @@
      ground. */
   --nimiq: #f0bc4a;
   --relay: #6fbfbc;
-  --polygon: #a284fa;
+  --evm: #a284fa;
 
   /* The only alarm colour in the system. */
   --alarm: #ef8285;
@@ -83,7 +83,7 @@ body {
   width: 26px;
   height: 3px;
   border-radius: 2px;
-  background: linear-gradient(90deg, var(--nimiq), var(--polygon));
+  background: linear-gradient(90deg, var(--nimiq), var(--evm));
 }
 
 .health {
@@ -121,9 +121,9 @@ body {
   background: var(--relay);
   box-shadow: 0 0 0 3px color-mix(in oklab, var(--relay) 16%, transparent);
 }
-.health__node[data-up="true"][data-chain="polygon"] .health__dot {
-  background: var(--polygon);
-  box-shadow: 0 0 0 3px color-mix(in oklab, var(--polygon) 16%, transparent);
+.health__node[data-up="true"][data-chain="evm"] .health__dot {
+  background: var(--evm);
+  box-shadow: 0 0 0 3px color-mix(in oklab, var(--evm) 16%, transparent);
 }
 .health__node[data-up="false"] .health__dot {
   background: var(--alarm);
@@ -244,8 +244,8 @@ code {
 .direction__route b[data-chain="nimiq"] {
   color: var(--nimiq);
 }
-.direction__route b[data-chain="polygon"] {
-  color: var(--polygon);
+.direction__route b[data-chain="evm"] {
+  color: var(--evm);
 }
 
 .direction__arrow {
@@ -279,7 +279,8 @@ code {
   color: var(--ink-faint);
 }
 
-.field input {
+.field input,
+.field select {
   width: 100%;
   padding: 0.55rem 0.65rem;
   border: 1px solid var(--rail);
@@ -289,7 +290,8 @@ code {
   font: inherit;
 }
 
-.field input:focus {
+.field input:focus,
+.field select:focus {
   border-color: var(--relay);
   outline: none;
 }
@@ -303,6 +305,27 @@ code {
   margin: -0.4rem 0 0.8rem;
   font-size: 11.5px;
   color: var(--alarm);
+}
+
+.check {
+  display: flex;
+  gap: 0.6rem;
+  margin: 0 0 0.95rem;
+  font-family: var(--sans);
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--ink-dim);
+}
+
+.check input {
+  flex: none;
+  margin: 0.2rem 0 0;
+  accent-color: var(--relay);
+}
+
+/* An author `display` beats the browser's own rule for `hidden`. */
+[hidden] {
+  display: none !important;
 }
 
 .go {
@@ -328,6 +351,112 @@ code {
 .go:disabled {
   opacity: 0.45;
   cursor: not-allowed;
+}
+
+.go--inline {
+  width: auto;
+  padding: 0.35rem 0.9rem;
+}
+
+.ghost {
+  padding: 0.35rem 0.8rem;
+  border: 1px solid var(--rail);
+  border-radius: 4px;
+  background: none;
+  color: var(--ink-dim);
+  font: inherit;
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+
+.ghost:hover {
+  border-color: var(--ink-faint);
+  color: var(--ink);
+}
+
+.ghost[data-armed] {
+  border-color: var(--alarm);
+  color: var(--alarm);
+}
+
+/* ── Finishing an earlier transfer ────────────────────────────────── */
+
+.finish {
+  margin-top: 1rem;
+  padding: 0.8rem 1.1rem;
+  border: 1px solid var(--rail);
+  border-radius: var(--radius);
+}
+
+.finish summary {
+  font-size: 12px;
+  color: var(--ink-dim);
+  cursor: pointer;
+}
+
+.finish form {
+  margin-top: 1rem;
+}
+
+.pending {
+  margin-top: 1.5rem;
+}
+
+.pending__head {
+  margin: 0 0 0.5rem;
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ink-dim);
+}
+
+.pending .prose {
+  margin-bottom: 0.9rem;
+}
+
+.pending__item {
+  margin-bottom: 0.6rem;
+  padding: 0.8rem 1rem;
+  border: 1px solid var(--rail);
+  border-left: 2px solid var(--relay);
+  border-radius: 4px;
+  background: var(--deck);
+  font-size: 12px;
+}
+
+.pending__item p {
+  margin: 0 0 0.35rem;
+  overflow-wrap: anywhere;
+}
+
+.pending__hash,
+.op__hashes,
+.run__sent {
+  color: var(--ink-dim);
+}
+
+.pending__hash a,
+.op__hashes a,
+.run__sent a {
+  color: var(--evm);
+  text-underline-offset: 2px;
+}
+
+.pending__note {
+  font-family: var(--sans);
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--ink-dim);
+}
+
+.pending__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+  margin-top: 0.7rem;
 }
 
 .alert {
@@ -388,6 +517,11 @@ code {
   color: var(--alarm);
 }
 
+.run__sent {
+  margin: 0 0 0.9rem;
+  font-size: 12px;
+}
+
 .run__elapsed {
   margin-left: auto;
   font-variant-numeric: tabular-nums;
@@ -437,8 +571,8 @@ code {
 .lanes span[data-chain="relay"] {
   color: color-mix(in oklab, var(--relay) 65%, var(--ink-faint));
 }
-.lanes span[data-chain="polygon"] {
-  color: color-mix(in oklab, var(--polygon) 65%, var(--ink-faint));
+.lanes span[data-chain="evm"] {
+  color: color-mix(in oklab, var(--evm) 65%, var(--ink-faint));
 }
 
 .track {
@@ -472,8 +606,8 @@ code {
 .step[data-chain="local"] {
   --chain: var(--relay);
 }
-.step[data-chain="polygon"] {
-  --chain: var(--polygon);
+.step[data-chain="evm"] {
+  --chain: var(--evm);
 }
 
 .step__card {
@@ -507,6 +641,12 @@ code {
 .step[data-state="failed"] .step__card {
   border-color: color-mix(in oklab, var(--alarm) 55%, transparent);
   border-left-color: var(--alarm);
+}
+
+/* Nothing went wrong, and nothing is happening: the bridge is hours away. */
+.step[data-state="waiting"] .step__card {
+  border-style: dashed;
+  border-color: color-mix(in oklab, var(--chain) 60%, transparent);
 }
 
 /* During a 25-minute wait nothing else on the page moves. This is how the
@@ -690,8 +830,8 @@ code {
 .system[data-chain="relay"] {
   --chain: var(--relay);
 }
-.system[data-chain="polygon"] {
-  --chain: var(--polygon);
+.system[data-chain="evm"] {
+  --chain: var(--evm);
 }
 
 .system[data-up="false"] {
@@ -792,7 +932,7 @@ code {
 
 .op {
   display: grid;
-  grid-template-columns: auto auto minmax(0, 1fr) auto;
+  grid-template-columns: 5.5rem 3.5rem minmax(0, 1fr) auto;
   align-items: baseline;
   gap: 0.9rem;
   padding: 0.7rem 0.9rem;
@@ -811,7 +951,8 @@ code {
 .op[data-status="cancelled"] {
   border-left-color: var(--alarm);
 }
-.op[data-status="running"] {
+.op[data-status="running"],
+.op[data-status="waiting"] {
   border-left-color: var(--nimiq);
 }
 
@@ -825,6 +966,21 @@ code {
 .op__detail {
   color: var(--ink-dim);
   overflow-wrap: anywhere;
+}
+
+.op__hashes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.2rem 1.2rem;
+  margin-top: 0.25rem;
+  font-size: 11px;
+}
+
+.op__error {
+  display: block;
+  margin-top: 0.25rem;
+  font-family: var(--sans);
+  line-height: 1.5;
 }
 
 .op__when {
@@ -850,6 +1006,15 @@ code {
 
   .gap {
     height: 14px;
+  }
+
+  .op {
+    grid-template-columns: auto auto 1fr;
+  }
+
+  .op__detail {
+    grid-column: 1 / -1;
+    grid-row: 2;
   }
 }
 

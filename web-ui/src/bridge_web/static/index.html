@@ -21,10 +21,10 @@
           <i class="health__dot"></i>Nimiq<b class="health__value" data-field="nimiq-height">—</b>
         </span>
         <span class="health__node" data-chain="relay">
-          <i class="health__dot"></i>Relayer<b class="health__value" data-field="relay-events">—</b>
+          <i class="health__dot"></i>Relayer<b class="health__value" data-field="relay-height">—</b>
         </span>
-        <span class="health__node" data-chain="polygon">
-          <i class="health__dot"></i>Polygon<b class="health__value" data-field="polygon-height">—</b>
+        <span class="health__node" data-chain="evm">
+          <i class="health__dot"></i><span data-evm-name>EVM</span><b class="health__value" data-field="evm-height">—</b>
         </span>
         <span class="health__lag" data-field="oracle-lag" hidden></span>
       </div>
@@ -41,42 +41,56 @@
       <!-- ── Transfer ────────────────────────────────────────────────── -->
       <section class="view" id="view-transfer">
         <div class="directions">
-          <form class="direction" id="form-mint" data-kind="mint" novalidate>
+          <form class="direction" id="form-lock" novalidate>
             <header class="direction__head">
               <span class="direction__route">
                 <b data-chain="nimiq">Nimiq</b>
                 <span class="direction__arrow" aria-hidden="true">→</span>
-                <b data-chain="polygon">Polygon</b>
+                <b data-chain="evm" data-evm-name>EVM</b>
               </span>
               <p class="direction__gloss">Lock NIM, mint wNIM</p>
             </header>
             <label class="field">
-              <span class="field__label">Destination address on Polygon</span>
-              <input name="eth_address" placeholder="0x…" autocomplete="off" spellcheck="false" required />
+              <span class="field__label">Destination address</span>
+              <input name="evm_address" placeholder="0x…" autocomplete="off" spellcheck="false" required />
+            </label>
+            <label class="check" data-role="foreign" hidden>
+              <input type="checkbox" name="foreign" />
+              <span>
+                This is someone else's address. Only its own key can mint the wNIM, so this
+                server locks the NIM and stops there.
+              </span>
             </label>
             <label class="field">
-              <span class="field__label">Amount<em>NIM</em></span>
+              <span class="field__label">Amount<em data-role="balance">NIM</em></span>
               <input name="amount" inputmode="decimal" placeholder="0.001" autocomplete="off" required />
             </label>
             <p class="field__note" data-role="hint"></p>
             <button class="go" type="submit">Start transfer</button>
           </form>
 
-          <form class="direction" id="form-burn" data-kind="burn" novalidate>
+          <form class="direction" id="form-burn" novalidate>
             <header class="direction__head">
               <span class="direction__route">
-                <b data-chain="polygon">Polygon</b>
+                <b data-chain="evm" data-evm-name>EVM</b>
                 <span class="direction__arrow" aria-hidden="true">→</span>
                 <b data-chain="nimiq">Nimiq</b>
               </span>
               <p class="direction__gloss">Burn wNIM, release NIM</p>
             </header>
             <label class="field">
-              <span class="field__label">Destination address on Nimiq</span>
+              <span class="field__label">Destination address</span>
               <input name="nimiq_address" placeholder="NQ…" autocomplete="off" spellcheck="false" required />
             </label>
+            <label class="check" data-role="foreign" hidden>
+              <input type="checkbox" name="foreign" />
+              <span>
+                This is someone else's address. Only its own key can release the NIM, so this
+                server burns the wNIM and stops there.
+              </span>
+            </label>
             <label class="field">
-              <span class="field__label">Amount<em>NIM</em></span>
+              <span class="field__label">Amount<em data-role="balance">NIM</em></span>
               <input name="amount" inputmode="decimal" placeholder="0.001" autocomplete="off" required />
             </label>
             <p class="field__note" data-role="hint"></p>
@@ -86,6 +100,40 @@
 
         <p class="alert" id="transfer-alert" hidden></p>
 
+        <details class="finish">
+          <summary>Finish a transfer by its hash</summary>
+          <form id="form-finish" novalidate>
+            <label class="field">
+              <span class="field__label">What was sent</span>
+              <select name="kind">
+                <option value="mint">A lock on Nimiq: mint its wNIM</option>
+                <option value="release">A burn on the EVM chain: release its NIM</option>
+              </select>
+            </label>
+            <label class="field">
+              <span class="field__label">Its transaction hash</span>
+              <input name="tx_hash" autocomplete="off" spellcheck="false" required />
+            </label>
+            <label class="check" data-role="self-relay" hidden>
+              <input type="checkbox" name="self_relay" />
+              <span>
+                Rebuild the proof from the EVM chain instead of asking the relayer. Slower, and
+                for when the relayer is down.
+              </span>
+            </label>
+            <button class="go" type="submit">Finish transfer</button>
+          </form>
+        </details>
+
+        <section class="pending" id="pending" hidden>
+          <h2 class="pending__head">Unfinished transfers</h2>
+          <p class="prose">
+            Sent, but not redeemed yet. Another transfer to the same address has to wait: it would
+            take the same number, and only one of the two could ever be redeemed.
+          </p>
+          <div id="pending-list"></div>
+        </section>
+
         <section class="run" id="run" hidden>
           <header class="run__head">
             <span class="run__eyebrow" data-role="kind"></span>
@@ -94,10 +142,12 @@
             <button class="run__cancel" type="button" data-role="cancel" hidden>Cancel</button>
           </header>
 
+          <p class="run__sent" id="run-sent" hidden></p>
+
           <div class="lanes" aria-hidden="true">
             <span data-chain="nimiq">Nimiq</span>
             <span data-chain="relay">Relayer</span>
-            <span data-chain="polygon">Polygon</span>
+            <span data-chain="evm" data-evm-name>EVM</span>
           </div>
 
           <ol class="track" id="track"></ol>
@@ -136,7 +186,7 @@
       <!-- ── History ─────────────────────────────────────────────────── -->
       <section class="view" id="view-history" hidden>
         <header class="view__head">
-          <h2>Recent transfers</h2>
+          <h2>Past transfers</h2>
           <button class="ghost" type="button" id="history-refresh">Refresh</button>
         </header>
         <div id="history"></div>

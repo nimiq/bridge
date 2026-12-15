@@ -1,12 +1,14 @@
 """Tests for the job runner, its single-flight rule, and progress streaming."""
 
 import asyncio
+import inspect
 import json
 import logging
 
 import pytest
 from bridge_tool.errors import BridgeOrchestratorError, TransferFailedError
 from bridge_tool.lock_flow import NotYetMintable
+from bridge_tool.orchestrator import BridgeOrchestrator
 
 from bridge_web.events import DONE, LOG, SENT, STEP, STOPPED
 from bridge_web.jobs import (
@@ -291,7 +293,8 @@ async def test_jobs_are_retrievable_by_id_and_recorded_newest_first(runner, conf
 
 
 class _FakeOrchestrator:
-    """Stands in for BridgeOrchestrator: records the calls, and fails where told to."""
+    """Stands in for BridgeOrchestrator: records the calls, and fails where told to. Every call is
+    held against the real method's signature, so a change there fails here."""
 
     def __init__(self):
         self.calls: list[tuple[str, tuple, dict]] = []
@@ -308,6 +311,8 @@ class _FakeOrchestrator:
         return False
 
     def _called(self, name, args, kwargs):
+        method = getattr(BridgeOrchestrator, f"execute_{name}_flow")
+        inspect.signature(method).bind(self, *args, **kwargs)
         self.calls.append((name, args, kwargs))
         if "on_sent" in kwargs:
             kwargs["on_sent"](HASH if name == "lock" else "0x" + HASH)

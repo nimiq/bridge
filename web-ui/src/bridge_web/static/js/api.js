@@ -44,8 +44,10 @@ export const resetConfig = () => post("/api/config/reset");
 export const getCurrentJob = () => get("/api/jobs/current");
 export const getHistory = (limit = 50) => get(`/api/history?limit=${limit}`);
 export const cancelJob = (id) => post(`/api/jobs/${id}/cancel`);
-export const startMint = (values) => post("/api/mint", values);
-export const startBurn = (values) => post("/api/burn", values);
+/** @param {"lock"|"mint"|"burn"|"release"} kind */
+export const startJob = (kind, values) => post(`/api/${kind}`, values);
+export const getPending = () => get("/api/pending");
+export const dismissPending = (hash) => post(`/api/pending/${hash}/dismiss`);
 
 /**
  * Follow a job's event stream.
@@ -59,19 +61,20 @@ export const startBurn = (values) => post("/api/burn", values);
 export function followJob(jobId, handlers) {
   const source = new EventSource(`/api/jobs/${jobId}/events`);
 
-  for (const type of ["step", "log", "done"]) {
-    source.addEventListener(type, (event) => handlers[type]?.(JSON.parse(event.data)));
+  for (const type of ["step", "log", "sent", "done", "stopped"]) {
+    source.addEventListener(type, (event) => {
+      // Nothing follows these, and EventSource would reconnect to a closed stream.
+      if (type === "done" || type === "stopped") source.close();
+      handlers[type]?.(JSON.parse(event.data));
+    });
   }
 
-  // `error` is overloaded: EventSource fires it for transport problems, and the
-  // server also sends `event: error` when a job fails. Only the latter carries a
-  // payload, so the presence of `data` tells them apart.
-  source.addEventListener("error", (event) => {
-    if (event.data) {
-      handlers.error?.(JSON.parse(event.data));
-    } else {
-      handlers.disconnected?.();
-    }
+  source.addEventListener("open", () => handlers.connected?.());
+  source.addEventListener("error", () => {
+    // It retries a dropped connection, but gives up on an error response: the
+    // server is back and does not know the job, so it was restarted.
+    if (source.readyState === EventSource.CLOSED) handlers.lost?.();
+    else handlers.disconnected?.();
   });
 
   return () => source.close();

@@ -5,6 +5,7 @@
 // and keeps the real key — so the form needs no "leave blank to keep" dance.
 
 import * as api from "./api.js";
+import { setConfig } from "./context.js";
 import * as status from "./status.js";
 
 const GROUPS = [
@@ -12,16 +13,21 @@ const GROUPS = [
     legend: "Endpoints",
     fields: [
       ["nimiq_rpc_url", "Nimiq RPC"],
-      ["polygon_rpc_url", "Polygon RPC"],
+      ["evm_rpc_url", "EVM RPC"],
       ["bridge_monitor_url", "Relayer API"],
-      ["network_id", "Network"],
+      ["network_id", "Nimiq network", ["devnet", "testnet", "mainnet"]],
+      [
+        "evm_chain",
+        "EVM chain",
+        ["", "polygon-amoy", "polygon", "ethereum-sepolia", "ethereum"],
+      ],
     ],
   },
   {
     legend: "Signing keys",
     fields: [
       ["nimiq_private_key", "Nimiq private key"],
-      ["polygon_private_key", "Polygon private key"],
+      ["evm_private_key", "EVM private key"],
     ],
   },
   {
@@ -29,8 +35,10 @@ const GROUPS = [
     fields: [
       ["nimiq_oracle_address", "Nimiq oracle"],
       ["nimiq_bridge_address", "Nimiq bridge"],
-      ["polygon_oracle_address", "Polygon oracle"],
-      ["polygon_bridge_address", "Polygon bridge"],
+      ["evm_oracle_address", "EVM oracle"],
+      ["evm_bridge_address", "EVM bridge"],
+      ["evm_oracle_start_block", "EVM oracle deployed in block, needed to mint"],
+      ["evm_bridge_start_block", "EVM bridge deployed in block"],
     ],
   },
 ];
@@ -45,6 +53,7 @@ function alertBox(message, tone = "error") {
 }
 
 function build() {
+  setConfig(snapshot);
   const form = document.getElementById("form-settings");
   form.replaceChildren();
 
@@ -61,7 +70,7 @@ function build() {
     const grid = document.createElement("div");
     grid.className = "settings__grid";
 
-    for (const [name, label] of group.fields) {
+    for (const [name, label, choices] of group.fields) {
       const wrapper = document.createElement("label");
       wrapper.className = "field";
 
@@ -75,8 +84,11 @@ function build() {
         caption.append(badge);
       }
 
-      const input = document.createElement("input");
+      const input = document.createElement(choices ? "select" : "input");
       input.name = name;
+      for (const choice of choices ?? []) {
+        input.append(new Option(choice || "the network's Polygon chain", choice));
+      }
       input.value = snapshot.values?.[name] ?? "";
       input.autocomplete = "off";
       input.spellcheck = false;

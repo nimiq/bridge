@@ -57,6 +57,8 @@ async def test_index_is_served():
         "/static/js/app.js",
         "/static/js/track.js",
         "/static/js/transfer.js",
+        "/static/js/pending.js",
+        "/static/js/context.js",
         "/static/js/api.js",
         "/static/js/format.js",
         "/static/js/status.js",
