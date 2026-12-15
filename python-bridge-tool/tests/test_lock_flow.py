@@ -13,7 +13,12 @@ from web3.exceptions import Web3RPCError
 
 from bridge_tool.address import bytes_to_nimiq_address
 from bridge_tool.config import BridgeConfig
-from bridge_tool.errors import BridgeOrchestratorError, EvmClientError, NimiqClientError
+from bridge_tool.errors import (
+    BridgeOrchestratorError,
+    EvmClientError,
+    NimiqClientError,
+    TransferFailedError,
+)
 from bridge_tool.evm_mint import EvmMintMixin, OracleState, mint_authorization_typed_data
 from bridge_tool.lock_flow import EXIT_NOT_YET, LockFlow, NotYetMintable, _about, lock, mint
 from bridge_tool.lock_proof import (
@@ -362,7 +367,7 @@ class TestLock:
 
     async def test_a_failed_lock_fails(self, flow):
         flow.nimiq_client.on_send = lambda tx: flow.nimiq_client.include(tx, ok=False)
-        with pytest.raises(BridgeOrchestratorError, match="failed on Nimiq"):
+        with pytest.raises(TransferFailedError, match="failed on Nimiq"):
             await flow.execute_lock_flow(DESTINATION, 100_000)
 
     async def test_a_lock_whose_header_version_has_no_format_yet_mints_later(self, flow):

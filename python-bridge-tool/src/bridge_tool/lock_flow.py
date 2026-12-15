@@ -33,7 +33,12 @@ from .address import (
 )
 from .config import BridgeConfig
 from .conversion import parse_nim_amount
-from .errors import BridgeOrchestratorError, EvmClientError, NimiqClientError
+from .errors import (
+    BridgeOrchestratorError,
+    EvmClientError,
+    NimiqClientError,
+    TransferFailedError,
+)
 from .evm_client import EvmClient, require_bridge_wiring
 from .evm_mint import MintCall, OracleState
 from .lock_proof import (
@@ -66,10 +71,6 @@ _HEADER_POLL_SECONDS = 2.0
 
 # The exit status of `mint` for a lock that can mint, but not yet: sysexits' EX_TEMPFAIL.
 EXIT_NOT_YET = 75
-
-
-class _LockFailed(BridgeOrchestratorError):
-    """The lock was included but failed on Nimiq, so it never mints."""
 
 
 class NotYetMintable(BridgeOrchestratorError):
@@ -199,7 +200,7 @@ class LockFlow:
             except NimiqWalletRPCError as e:
                 tx = await rpc.get_transaction_by_hash(tx_hash)
                 if tx and tx.get("executionResult") is False:
-                    raise _LockFailed(f"Lock {tx_hash} failed on Nimiq") from e
+                    raise TransferFailedError(f"Lock {tx_hash} failed on Nimiq") from e
                 if not tx:
                     raise BridgeOrchestratorError(
                         f"The Nimiq node does not know lock {tx_hash}: it was not included, or "
@@ -344,7 +345,7 @@ class LockFlow:
         emit(progress, "lock_final", "start")
         try:
             proven = await self._prove_lock(tx_hash.hex(), target)
-        except _LockFailed:
+        except TransferFailedError:
             raise
         except BridgeOrchestratorError as e:
             # The lock is out; `mint` proves it once it is final.

@@ -11,7 +11,12 @@ from bridge_tool.burn_flow import BurnFlow, burn
 from bridge_tool.burn_tree import OracleRing, PathNode, RecordTree
 from bridge_tool.chain_config import POLYGON_AMOY_CHAIN_ID, POLYGON_MAINNET_CHAIN_ID
 from bridge_tool.conversion import LUNA_PER_NIM, MAX_LUNA
-from bridge_tool.errors import BridgeOrchestratorError, EvmClientError, NimiqClientError
+from bridge_tool.errors import (
+    BridgeOrchestratorError,
+    EvmClientError,
+    NimiqClientError,
+    TransferFailedError,
+)
 from bridge_tool.nimiq_release import OracleState
 from bridge_tool.nimiq_transaction import blake2b_hash
 
@@ -175,7 +180,7 @@ class TestBurn:
     async def test_a_reverted_burn(self):
         evm = FakeEvm()
         evm.status = 0
-        with pytest.raises(BridgeOrchestratorError, match="reverted"):
+        with pytest.raises(TransferFailedError, match="reverted"):
             await make_flow(evm=evm).execute_burn_flow(TARGET, amount_luna=LUNA_PER_NIM)
 
 
