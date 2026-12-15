@@ -27,6 +27,7 @@ import click
 from web3 import Web3
 
 from .address import (
+    bytes_to_nimiq_address,
     eth_address_to_bytes,
     nimiq_address_to_bytes,
     validate_eth_address,
@@ -311,7 +312,7 @@ class LockFlow:
 
         emit(progress, "lock_send", "start")
         head = await self.nimiq_client.rpc_wallet.get_block_number()
-        tx, tx_hash, _sender = build_signed_lock_transaction(
+        tx, tx_hash, sender = build_signed_lock_transaction(
             sender_private_key_hex=self.config.nimiq_private_key,
             recipient_address=target.nimiq_bridge,
             recipient_data=build_lock_recipient_data(
@@ -325,6 +326,7 @@ class LockFlow:
             validity_start_height=head,
             network_id=target.nimiq_network_id,
         )
+        await self._require_lock_funds(sender, value_luna + fee_luna)
         await self._broadcast_lock(tx, tx_hash.hex(), on_sent)
         logger.info(
             "Lock sent",
@@ -380,6 +382,20 @@ class LockFlow:
                 f"{_proof_deadline(oracle, proven.final_at, head)}"
             )
         return result
+
+    async def _require_lock_funds(self, sender: bytes, cost: int) -> None:
+        """Refuse a lock that `sender` cannot pay for. The node accepts one, returns its hash and
+        then drops it, so it would look sent and never become final."""
+        address = bytes_to_nimiq_address(sender)
+        try:
+            account = await self.nimiq_client.rpc_wallet.get_account(address)
+            balance = int(account["balance"])
+        except (NimiqWalletRPCError, TransientError, KeyError, TypeError) as e:
+            raise BridgeOrchestratorError(f"Could not read the balance of {address}: {e}") from e
+        if balance < cost:
+            raise BridgeOrchestratorError(
+                f"{address} holds {balance} luna, but the lock costs {cost}"
+            )
 
     async def _broadcast_lock(
         self, raw_tx: bytes, tx_hash: str, on_sent: Callable[[str], None] | None

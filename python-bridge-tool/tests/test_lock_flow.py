@@ -111,6 +111,13 @@ class FakeRpcWallet:
         self.advance = 0
         # The macro block that finalizes a lock, if not the one its proof is served at.
         self.finalized_at: int | None = None
+        self.balance = 10**12
+        self.balance_error: Exception | None = None
+
+    async def get_account(self, address):
+        if self.balance_error:
+            raise self.balance_error
+        return {"type": "basic", "address": address, "balance": self.balance}
 
     async def get_block_number(self):
         self.head += self.advance
@@ -332,6 +339,25 @@ class TestLock:
         with pytest.raises(BridgeOrchestratorError, match="refused the lock"):
             await flow.execute_lock_flow(DESTINATION, 100_000, on_sent=reported.append)
         assert not reported
+
+    async def test_a_lock_the_account_cannot_pay_for_is_not_sent(self, flow):
+        """The node takes such a lock, answers with its hash, and drops it without a word."""
+        reported = []
+        flow.nimiq_client.rpc_wallet.balance = 100_009
+        with pytest.raises(BridgeOrchestratorError, match="holds 100009 luna, .* costs 100010"):
+            await flow.execute_lock_flow(DESTINATION, 100_000, fee_luna=10, on_sent=reported.append)
+        assert not reported and not flow.nimiq_client.sent
+
+        flow.nimiq_client.rpc_wallet.balance = 100_010
+        await flow.execute_lock_flow(DESTINATION, 100_000, fee_luna=10, wait=False)
+        assert len(flow.nimiq_client.sent) == 1
+
+    @pytest.mark.parametrize("error", [NimiqWalletRPCError("boom"), TransientError("reset")])
+    async def test_an_unreadable_balance_sends_nothing(self, flow, error):
+        flow.nimiq_client.rpc_wallet.balance_error = error
+        with pytest.raises(BridgeOrchestratorError, match="Could not read the balance"):
+            await flow.execute_lock_flow(DESTINATION, 100_000)
+        assert not flow.nimiq_client.sent
 
     async def test_a_lost_connection_resends_the_same_bytes(self, flow, monkeypatch):
         monkeypatch.setattr("bridge_tool.lock_flow.asyncio.sleep", _no_sleep)
