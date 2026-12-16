@@ -8,7 +8,7 @@ import os
 import pytest
 
 from bridge_tool.config import BridgeConfig, ConfigurationError
-from bridge_tool.network import get_evm_chain_id
+from bridge_tool.network import get_evm_chain_id, get_nimiq_network_id
 
 
 class TestBridgeConfigValidation:
@@ -481,9 +481,11 @@ evm_bridge_start_block = 46745250
         [
             (None, "testnet", 80002),
             (None, "devnet", 80002),
+            (None, "bridge-devnet", 80002),
             (None, "mainnet", 137),
             ("ethereum-sepolia", "testnet", 11_155_111),
             ("ethereum-sepolia", "devnet", 11_155_111),
+            ("ethereum-sepolia", "bridge-devnet", 11_155_111),
             ("polygon-amoy", "testnet", 80002),
             ("polygon", "mainnet", 137),
             ("ethereum", "mainnet", 1),
@@ -521,6 +523,8 @@ evm_private_key = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
             ("polygon-amoy", "mainnet", "not 'mainnet'"),
             ("polygon", "testnet", "not 'testnet'"),
             ("polygon", "devnet", "not 'devnet'"),
+            ("polygon", "bridge-devnet", "not 'bridge-devnet'"),
+            ("polygon-amoy", "bridgenet", "Invalid network_id"),
             ("ethereum", "testnet", "not 'testnet'"),
         ],
     )
@@ -543,6 +547,13 @@ evm_private_key = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
 
         with pytest.raises(ConfigurationError, match=refusal):
             BridgeConfig.from_file(str(toml))
+
+    @pytest.mark.parametrize(
+        "network_id, number",
+        [("testnet", 5), ("bridge-devnet", 6), ("devnet", 7), ("mainnet", 24)],
+    )
+    def test_each_network_has_its_nimiq_network_id(self, network_id, number):
+        assert get_nimiq_network_id(network_id) == number
 
     def test_from_env_reads_the_evm_chain(self, monkeypatch):
         for key, value in {

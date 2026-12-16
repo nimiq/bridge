@@ -154,14 +154,9 @@ class LockFlow:
         nimiq_bridge = nimiq_address_to_bytes(cfg.nimiq_bridge_address)
         network_id = self.nimiq_client.nimiq_network_id
         chain_id = self.evm_client.chain_id
-        bound_network, oracle = await require_bridge_wiring(
-            self.evm_client, cfg, evm_bridge, nimiq_bridge
+        oracle = await require_bridge_wiring(
+            self.evm_client, cfg, evm_bridge, nimiq_bridge, network_id
         )
-        if bound_network != network_id:
-            raise BridgeOrchestratorError(
-                f"The EVM bridge mints locks from Nimiq network {bound_network}, but network "
-                f"'{cfg.network_id}' is {network_id}"
-            )
         # The bridge mints against its own oracle, which its owner can replace.
         if int(oracle, 16) == 0:
             raise BridgeOrchestratorError("The EVM bridge has no oracle set")

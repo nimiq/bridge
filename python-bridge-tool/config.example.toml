@@ -12,12 +12,13 @@ evm_rpc_url = "http://localhost:8545"
 # Bridge monitor API endpoint
 bridge_monitor_url = "http://localhost:3000"
 
-# Network ID: "devnet", "testnet" or "mainnet"
+# Network ID: "testnet", "mainnet", "bridge-devnet" (the public devnet of the
+# bridge, Nimiq network 6) or "devnet" (the local one of tests/e2e, network 7)
 network_id = "testnet"
 
 # The EVM chain the bridge is on: "polygon-amoy" or "ethereum-sepolia" with the
-# devnet or testnet, "polygon" or "ethereum" with mainnet.
-# Defaults to the network's Polygon chain: Amoy on devnet and testnet, Polygon on
+# devnets or testnet, "polygon" or "ethereum" with mainnet.
+# Defaults to the network's Polygon chain: Amoy on the devnets and testnet, Polygon on
 # mainnet. It picks the chain id locks name and the Nimiq chain config init uses.
 # evm_chain = "ethereum-sepolia"
 

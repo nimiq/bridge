@@ -352,7 +352,13 @@ class BurnFlow:
         names that bridge in each record, and that bridge releases the RPC's chain. A burn no
         bridge releases loses its wNIM."""
         evm_bridge, nimiq_bridge = self._bridges()
-        await require_bridge_wiring(self.evm_client, self.config, evm_bridge, nimiq_bridge)
+        await require_bridge_wiring(
+            self.evm_client,
+            self.config,
+            evm_bridge,
+            nimiq_bridge,
+            self.nimiq_client.nimiq_network_id,
+        )
         address = self.config.nimiq_bridge_address
         bridge = await self._get_account(address)
         kind = bridge.get("type")

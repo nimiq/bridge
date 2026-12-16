@@ -67,11 +67,11 @@ def require_rpc_chain(client: "EvmClient", config: BridgeConfig) -> None:
 
 
 async def require_bridge_wiring(
-    client: "EvmClient", config: BridgeConfig, evm_bridge: str, nimiq_bridge: bytes
-) -> tuple[int, str]:
+    client: "EvmClient", config: BridgeConfig, evm_bridge: str, nimiq_bridge: bytes, network_id: int
+) -> str:
     """Refuse an EVM RPC of another chain, and an EVM bridge wired to another Nimiq bridge than
-    `nimiq_bridge`: its locks mint, and its burns release, only through the one it names. Returns
-    the Nimiq network id and the oracle the EVM bridge is wired to."""
+    `nimiq_bridge`, or to one on another Nimiq network than `network_id`: its locks mint, and its
+    burns release, only through the one it names. Returns the oracle the EVM bridge is wired to."""
     require_rpc_chain(client, config)
     bound, network, oracle = await client.get_bridge_binding(evm_bridge)
     if bound != nimiq_bridge:
@@ -79,7 +79,12 @@ async def require_bridge_wiring(
             f"The EVM bridge is wired to the Nimiq bridge {bytes_to_nimiq_address(bound)}, not to "
             f"the configured nimiq_bridge_address {config.nimiq_bridge_address}"
         )
-    return network, oracle
+    if network != network_id:
+        raise BridgeOrchestratorError(
+            f"The EVM bridge is wired to Nimiq network {network}, but network "
+            f"'{config.network_id}' is {network_id}"
+        )
+    return oracle
 
 
 class EvmClient(EvmBurnMixin, EvmMintMixin):

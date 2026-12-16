@@ -132,11 +132,15 @@ class TestPrepareLock:
             ({"sender": "NQ00 BOGUS"}, "Invalid Nimiq address"),
             ({"type": "vesting"}, "of type vesting"),
             ({"binding": b"\xd4" * 20}, "wired to the Nimiq bridge"),
+            ({"network": 6}, "wired to Nimiq network 6"),
         ],
     )
     async def test_refuses_what_would_fail_or_be_lost(self, flow, change, refusal):
         if "binding" in change:
             flow.evm_client.binding = (change["binding"], *flow.evm_client.binding[1:])
+        if "network" in change:
+            bridge, _, oracle = flow.evm_client.binding
+            flow.evm_client.binding = (bridge, change["network"], oracle)
         if "type" in change:
 
             async def account(address):

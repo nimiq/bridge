@@ -267,6 +267,7 @@ class TestBurnWiring:
         [
             ({"rpc_chain": 1}, "The EVM RPC serves chain 1"),
             ({"binding": b"\xd4" * 20}, "wired to the Nimiq bridge"),
+            ({"network": 6}, "wired to Nimiq network 6"),
             ({"bridge": {"type": "basic"}}, "is of type basic, not a Nimiq bridge"),
             ({"bridge": None}, "could not be read, not a Nimiq bridge"),
             ({"bridge": {"type": "bridge"}}, "releases the burns of chain None"),
@@ -279,6 +280,8 @@ class TestBurnWiring:
             evm.web3.eth.chain_id = change["rpc_chain"]
         if "binding" in change:
             evm.binding = (change["binding"], *evm.binding[1:])
+        if "network" in change:
+            evm.binding = (evm.binding[0], change["network"], evm.binding[2])
         if "bridge" in change:
             nimiq.bridge = change["bridge"]
         flow = make_flow(nimiq, evm)

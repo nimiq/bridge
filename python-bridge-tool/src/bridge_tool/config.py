@@ -12,7 +12,7 @@ from .chain_config import (  # noqa: F401
     POLYGON_AMOY_CHAIN_ID,
     POLYGON_MAINNET_CHAIN_ID,
 )
-from .network import EVM_CHAIN_NETWORKS, EVM_CHAINS
+from .network import EVM_CHAIN_NETWORKS, EVM_CHAINS, NETWORKS
 
 
 class ConfigurationError(Exception):
@@ -44,7 +44,7 @@ class BridgeConfig:
         nimiq_rpc_url: URL of the Nimiq RPC endpoint
         evm_rpc_url: URL of the EVM RPC endpoint
         bridge_monitor_url: URL of the evm-relayer API
-        network_id: Network identifier ("devnet", "testnet" or "mainnet")
+        network_id: Network identifier ("devnet", "bridge-devnet", "testnet" or "mainnet")
         evm_chain: The EVM chain the bridge is on, one of `network.EVM_CHAINS`; by default the
             network's Polygon chain
         nimiq_private_key: Private key for Nimiq transactions (hex string)
@@ -235,12 +235,12 @@ class BridgeConfig:
     def _validate_network_id(self) -> None:
         """Validate that the network ID is valid.
 
-        Valid network IDs are "devnet", "testnet" and "mainnet".
+        Valid network IDs are those of `NETWORKS`.
 
         Raises:
             ConfigurationError: If the network ID is invalid
         """
-        valid_networks = ["devnet", "testnet", "mainnet"]
+        valid_networks = list(NETWORKS)
         if self.network_id not in valid_networks:
             raise ConfigurationError(
                 f"Invalid network_id: must be one of {valid_networks}, got '{self.network_id}'"

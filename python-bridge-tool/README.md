@@ -26,8 +26,12 @@ Copy `config.example.toml` to `config.toml` and fill in the RPC endpoints,
 private keys, and contract addresses. **Never commit `config.toml` — it
 contains private keys.**
 
-`network.evm_chain` picks the EVM chain: `polygon-amoy` (the default on devnet
-and testnet) or `ethereum-sepolia` with devnet or testnet, `polygon` (the
+`network.network_id` picks the Nimiq network: `mainnet`, `testnet`,
+`bridge-devnet` (the bridge's public devnet, network id 6) or `devnet` (the
+local one of [`tests/e2e`](../tests/e2e), network id 7).
+
+`network.evm_chain` picks the EVM chain: `polygon-amoy` (the default on the
+devnets and testnet) or `ethereum-sepolia` with those, `polygon` (the
 default on mainnet) or `ethereum` with mainnet. The `evm_*` settings name
 that chain's RPC, key and contracts, whichever it is.
 
