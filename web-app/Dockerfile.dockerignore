@@ -1,0 +1,20 @@
+# Only what the image is made of. Above all no config.toml, which may hold private keys.
+*
+!python-bridge-tool/pyproject.toml
+!python-bridge-tool/README.md
+!python-bridge-tool/abis
+!python-bridge-tool/src
+!web-app/package.json
+!web-app/pnpm-lock.yaml
+!web-app/pnpm-workspace.yaml
+!web-app/pyproject.toml
+!web-app/README.md
+!web-app/tsconfig.json
+!web-app/vite.config.ts
+!web-app/frontend
+!web-app/src
+web-app/src/bridge_web_app/static
+**/config.toml
+**/*.egg-info
+**/__pycache__
+**/node_modules
