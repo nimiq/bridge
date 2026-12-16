@@ -1,0 +1,4 @@
+@openzeppelin/contracts/=node_modules/@openzeppelin/contracts/
+@nimiq/blake2b/=node_modules/@nimiq/blake2b/
+@nimiq/evm-oracle/=node_modules/@nimiq/evm-oracle/
+forge-std/=node_modules/forge-std/src/

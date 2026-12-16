@@ -1,0 +1,368 @@
+name: Run Tests
+
+on:
+  pull_request:
+    branches:
+      - main
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  # Decide which suites this change can affect. Pull requests run only the
+  # affected suites; pushes to main and manual runs always run everything, so
+  # main is never green merely because a suite was skipped.
+  changes:
+    name: Decide what to test
+    runs-on: ubuntu-latest
+    outputs:
+      contracts: ${{ steps.decide.outputs.contracts }}
+      monitor: ${{ steps.decide.outputs.monitor }}
+      python: ${{ steps.decide.outputs.python }}
+      e2e: ${{ steps.decide.outputs.e2e }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Select suites
+        id: decide
+        env:
+          RUN_ALL: ${{ github.event_name != 'pull_request' }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -uo pipefail
+
+          contracts=false
+          monitor=false
+          python=false
+          e2e=false
+
+          if [ "$RUN_ALL" = "true" ]; then
+            echo "Not a pull request - running every suite."
+            contracts=true
+            monitor=true
+            python=true
+            e2e=true
+          else
+            # Three-dot diff: changes on the branch since it forked from base,
+            # which is correct even after the base branch moves on.
+            changed=$(git diff --name-only "$BASE_SHA...$HEAD_SHA")
+            echo "Changed files:"
+            echo "$changed" | sed 's/^/  /'
+
+            # Fan-out is deliberately ASYMMETRIC. The Solidity contracts are the
+            # upstream contract-of-record for both downstream consumers:
+            #   * evm-relayer hardcodes contract ABI signatures in
+            #     abigen! macros (src/contracts/)
+            #   * python-bridge-tool ships copies of the ABIs in abis/*.json
+            # Neither directory changes when the Solidity does, so a contract
+            # edit must fan out to all three suites or ABI drift ships silently.
+            if echo "$changed" | grep -qE '^evm/'; then
+              contracts=true
+              monitor=true
+              python=true
+            fi
+            if echo "$changed" | grep -qE '^evm-relayer/'; then
+              monitor=true
+            fi
+            if echo "$changed" | grep -qE '^python-bridge-tool/'; then
+              python=true
+            fi
+            # The pytest job also runs the e2e harness's unit tests.
+            if echo "$changed" | grep -qE '^tests/e2e/'; then
+              python=true
+            fi
+            # A change to CI itself must prove itself against everything.
+            if echo "$changed" | grep -qE '^\.github/workflows/'; then
+              contracts=true
+              monitor=true
+              python=true
+            fi
+            # The end-to-end suite runs all of them together; only a change
+            # outside them all (docs, say) skips it.
+            if echo "$changed" | grep -qE '^(evm|evm-relayer|python-bridge-tool|tests/e2e|\.github/workflows)/'; then
+              e2e=true
+            fi
+          fi
+
+          echo "contracts=$contracts" >> "$GITHUB_OUTPUT"
+          echo "monitor=$monitor" >> "$GITHUB_OUTPUT"
+          echo "python=$python" >> "$GITHUB_OUTPUT"
+          echo "e2e=$e2e" >> "$GITHUB_OUTPUT"
+          {
+            echo "### Suites selected"
+            echo ""
+            echo "| Suite | Running |"
+            echo "| --- | --- |"
+            echo "| Contracts (evm/bridge, evm/oracle) | $contracts |"
+            echo "| Relayer (evm-relayer) | $monitor |"
+            echo "| Tooling (python-bridge-tool) | $python |"
+            echo "| End-to-end happy path (tests/e2e) | $e2e |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  contracts:
+    name: Contracts (${{ matrix.project }})
+    needs: changes
+    if: needs.changes.outputs.contracts == 'true'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        project:
+          - evm/blake2b
+          - evm/bridge
+          - evm/oracle
+    defaults:
+      run:
+        working-directory: ${{ matrix.project }}
+    steps:
+      - uses: actions/checkout@v4
+
+      # Hardhat's simulator, EDR, needs Node 22 or later.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      # `npm install`, not `npm ci`: the root .gitignore excludes
+      # package-lock.json, so no lockfile reaches a fresh clone. Committing the
+      # two EVM lockfiles would let this become `npm ci` (reproducible installs
+      # and npm caching).
+      - name: Install dependencies
+        run: npm install
+
+      - name: Compile contracts
+        run: npm run compile
+
+      - name: Run tests
+        run: npm test
+
+      # The bridge's fuzz and invariant tests (fuzz/), in Foundry, with more runs than locally.
+      # They run even when the Hardhat tests fail, so both results are reported.
+      - name: Install Foundry
+        if: ${{ !cancelled() && matrix.project == 'evm/bridge' }}
+        uses: foundry-rs/foundry-toolchain@v1
+        with:
+          version: v1.4.4
+
+      - name: Run fuzz and invariant tests
+        if: ${{ !cancelled() && matrix.project == 'evm/bridge' }}
+        env:
+          FOUNDRY_PROFILE: ci
+        run: forge test
+
+  monitor:
+    name: Relayer (evm-relayer)
+    needs: changes
+    if: needs.changes.outputs.monitor == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # rustfmt.toml uses nightly-only options (group_imports, imports_granularity).
+      # Installed first so stable stays the default toolchain below.
+      - uses: dtolnay/rust-toolchain@nightly
+        with:
+          components: rustfmt
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      # Caching the ~10 nimiq-* crates pulled from git beats skipping the job.
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: evm-relayer
+
+      # nimiq-database builds libmdbx through bindgen, which needs libclang.
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang
+
+      - name: Check formatting
+        run: cargo +nightly fmt --manifest-path evm-relayer/Cargo.toml --check
+
+      - name: Clippy
+        run: >-
+          cargo clippy --locked --all-targets
+          --manifest-path evm-relayer/Cargo.toml -- -D warnings
+
+      # --locked: Cargo.lock pins the nimiq git dependencies to exact commits.
+      - name: Run tests
+        run: cargo test --locked --manifest-path evm-relayer/Cargo.toml
+
+  python:
+    name: Tooling (python-bridge-tool)
+    needs: changes
+    if: needs.changes.outputs.python == 'true'
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: python-bridge-tool
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+          cache-dependency-path: |
+            python-bridge-tool/pyproject.toml
+            tests/e2e/requirements.txt
+
+      - name: Install package and test dependencies
+        run: pip install -e '.[dev]' -r ../tests/e2e/requirements.txt
+
+      # ruff and black are already configured in pyproject.toml. mypy is too,
+      # but still reports ~89 errors, so it is not a gate yet.
+      - name: Ruff
+        run: ruff check .
+
+      - name: Black
+        run: black --check .
+
+      # The tool's ABI copies in abis/ are tested against the compiled contracts.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Compile contracts
+        run: |
+          for project in ../evm/bridge ../evm/oracle; do
+            (cd "$project" && npm install && npm run compile)
+          done
+
+      - name: Run tests
+        env:
+          # Fail rather than skip the ABI test if a contract did not compile.
+          BRIDGE_TOOL_REQUIRE_ARTIFACTS: '1'
+        run: pytest -q
+
+      # The e2e harness's own logic: no chains and no docker, in under a second.
+      # Run even when the tool's tests fail, so both are reported.
+      - name: Run e2e harness unit tests
+        if: ${{ !cancelled() }}
+        working-directory: tests/e2e
+        run: pytest -q -m unit
+
+  # The golden vectors prove byte compatibility with consensus, so they must
+  # come from the core-rs commit the end-to-end node runs: both generators lock
+  # it, and every generated vector names it. Cheap, so it runs on every change.
+  vectors:
+    name: Golden vectors at the e2e PIN
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check the generators and vectors against the PIN
+        env:
+          LOCKS: >-
+            evm/vectors-gen/Cargo.lock
+            evm-relayer/vectors-gen/Cargo.lock
+          # Every file the generators write. Any other JSON that names core-rs
+          # is checked as well, so a new vector cannot slip past.
+          VECTORS: >-
+            evm/oracle/tests/vectors/macro-headers.json
+            evm/bridge/tests/vectors/history-proofs.json
+            evm/bridge/tests/vectors/rpc-history-proof.json
+            evm/bridge/tests/vectors/fuzz-corpus.json
+            evm-relayer/tests/vectors/burn-vectors.json
+            python-bridge-tool/tests/vectors/burn-vectors.json
+        run: |
+          # Not -e: a grep that finds nothing must be reported, not end the step.
+          set +e -uo pipefail
+          pin=$(tr -d '[:space:]' < tests/e2e/docker/nimiq-node/PIN)
+          echo "PIN: $pin"
+          failed=0
+          for lock in $LOCKS; do
+            revs=$(grep -oE 'core-rs-albatross[^"#]*#[0-9a-f]{40}' "$lock" | sed 's/.*#//' | sort -u | xargs)
+            if [ -z "$revs" ]; then
+              echo "::error file=$lock::locks no core-rs commit"
+              failed=1
+            elif [ "$revs" != "$pin" ]; then
+              echo "::error file=$lock::locks core-rs at $revs, not the PIN"
+              failed=1
+            fi
+          done
+          files=$({ printf '%s\n' $VECTORS; git grep -l 'core-rs-albatross' -- '*.json'; } | sort -u)
+          for file in $files; do
+            rev=$(grep -oE '"source": "core-rs-albatross @ [0-9a-f]{40}' "$file" | head -n 1 | sed 's/.* //')
+            if [ -z "$rev" ]; then
+              echo "::error file=$file::has no source line naming a full core-rs commit"
+              failed=1
+            elif [ "$rev" != "$pin" ]; then
+              echo "::error file=$file::was generated at core-rs $rev, not the PIN"
+              failed=1
+            fi
+          done
+          if [ "$failed" -ne 0 ]; then
+            echo "Move both generators to the PIN and regenerate: see the README in evm/vectors-gen and evm-relayer/vectors-gen."
+          fi
+          exit "$failed"
+
+  # Y-01..Y-03, Y-22 and the invariant sweep against the real chains. The
+  # full set runs nightly from e2e.yml itself.
+  e2e:
+    name: End-to-end
+    needs: changes
+    if: needs.changes.outputs.e2e == 'true'
+    uses: ./.github/workflows/e2e.yml
+    with:
+      suite: happy_path
+    # The node image is published from here the first time a PIN is seen.
+    permissions:
+      contents: read
+      packages: write
+
+  # Single aggregate check, so branch protection can require one status even
+  # though the suites above are conditional. A conditional job that never runs
+  # reports no status at all, which would block a pull request forever if it
+  # were required directly.
+  tests:
+    name: Tests
+    if: always()
+    needs:
+      - changes
+      - contracts
+      - monitor
+      - python
+      - vectors
+      - e2e
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check suite results
+        env:
+          RESULTS: >-
+            changes=${{ needs.changes.result }}
+            contracts=${{ needs.contracts.result }}
+            monitor=${{ needs.monitor.result }}
+            python=${{ needs.python.result }}
+            vectors=${{ needs.vectors.result }}
+            e2e=${{ needs.e2e.result }}
+        run: |
+          set -uo pipefail
+          echo "$RESULTS"
+          failed=0
+          for entry in $RESULTS; do
+            name=${entry%%=*}
+            result=${entry#*=}
+            case "$result" in
+              # 'skipped' is a pass: path filtering skips suites on purpose.
+              success|skipped) ;;
+              *)
+                echo "::error::$name did not pass (result: $result)"
+                failed=1
+                ;;
+            esac
+          done
+          exit "$failed"

@@ -1,0 +1,26 @@
+[package]
+name = "burn-vectors-gen"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Golden vectors for the burn direction (EVM -> Nimiq), generated with core-rs"
+
+# Standalone: not part of any workspace, and not part of the relayer's dependency tree.
+[workspace]
+
+# core-rs follows albatross-next; the committed Cargo.lock pins the exact commit, so the vectors are
+# reproducible. CI requires the commit in tests/e2e/docker/nimiq-node/PIN, the end-to-end node's:
+# move with `cargo update -p nimiq-transaction --precise <PIN>` and regenerate.
+[dependencies]
+nimiq-account = { git = "https://github.com/nimiq/core-rs-albatross.git", branch = "albatross-next" }
+nimiq-database = { git = "https://github.com/nimiq/core-rs-albatross.git", branch = "albatross-next" }
+nimiq-hash = { git = "https://github.com/nimiq/core-rs-albatross.git", branch = "albatross-next" }
+nimiq-keys = { git = "https://github.com/nimiq/core-rs-albatross.git", branch = "albatross-next" }
+nimiq-primitives = { git = "https://github.com/nimiq/core-rs-albatross.git", branch = "albatross-next", features = ["coin", "key-nibbles", "networks", "policy"] }
+nimiq-serde = { git = "https://github.com/nimiq/core-rs-albatross.git", branch = "albatross-next" }
+nimiq-transaction = { git = "https://github.com/nimiq/core-rs-albatross.git", branch = "albatross-next" }
+nimiq-transaction-builder = { git = "https://github.com/nimiq/core-rs-albatross.git", branch = "albatross-next" }
+nimiq-trie = { git = "https://github.com/nimiq/core-rs-albatross.git", branch = "albatross-next" }
+nimiq-utils = { git = "https://github.com/nimiq/core-rs-albatross.git", branch = "albatross-next", features = ["merkle"] }
+hex = "0.4"
+serde_json = { version = "1", features = ["preserve_order"] }

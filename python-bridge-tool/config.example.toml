@@ -1,0 +1,57 @@
+# Example configuration file for EVM-Nimiq Bridge Tool
+# Copy this file to config.toml and fill in your values
+
+[network]
+# Nimiq RPC endpoint (testnet or mainnet)
+nimiq_rpc_url = "http://localhost:8648"
+
+# RPC endpoint of the EVM chain the bridge is on (see evm_chain below), such as
+# a local node, or for Amoy https://rpc-amoy.polygon.technology
+evm_rpc_url = "http://localhost:8545"
+
+# Bridge monitor API endpoint
+bridge_monitor_url = "http://localhost:3000"
+
+# Network ID: "devnet", "testnet" or "mainnet"
+network_id = "testnet"
+
+# The EVM chain the bridge is on: "polygon-amoy" or "ethereum-sepolia" with the
+# devnet or testnet, "polygon" or "ethereum" with mainnet.
+# Defaults to the network's Polygon chain: Amoy on devnet and testnet, Polygon on
+# mainnet. It picks the chain id locks name and the Nimiq chain config init uses.
+# evm_chain = "ethereum-sepolia"
+
+[keys]
+# Private keys in hex format (with or without 0x prefix)
+# IMPORTANT: Keep these secret! Never commit this file with real keys.
+nimiq_private_key = "0x0000000000000000000000000000000000000000000000000000000000000000"
+evm_private_key = "0x0000000000000000000000000000000000000000000000000000000000000000"
+
+[contracts]
+# Optional: Specify if contracts are already deployed
+# Leave empty to deploy new contracts with the init command, which keeps
+# existing Nimiq contracts only with --reuse
+nimiq_oracle_address = ""
+nimiq_bridge_address = ""
+evm_oracle_address = ""
+evm_bridge_address = ""
+# Block the EVM bridge was deployed at. Burn scans start here instead
+# of block 0, which times out or is rejected by most RPC providers.
+evm_bridge_start_block = 0
+# Block the EVM oracle was deployed at. Mints look for its events no
+# earlier than this, and `mint` refuses to run until it is set.
+# evm_oracle_start_block = 12345678
+
+[retry]
+# Maximum number of retry attempts for network operations
+max_retries = 5
+
+# Initial delay between retries (in seconds)
+initial_retry_delay = 1.0
+
+# Maximum delay between retries (in seconds)
+max_retry_delay = 60.0
+
+[logging]
+# Log level: DEBUG, INFO, WARNING, ERROR
+log_level = "INFO"

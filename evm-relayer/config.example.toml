@@ -1,0 +1,171 @@
+# Example configuration file for EVM Relayer
+# Copy this file and update with your actual values.
+#
+# Shared chain endpoints and contract addresses live at the top level so they
+# are defined once, even when both relay directions are enabled.
+
+# Shared local database path (used by both workers)
+database_path = "./bridge-monitor-db"
+
+# Shared RPC endpoints
+evm_rpc_url = "https://polygon-rpc.com"
+nimiq_rpc_url = "http://localhost:8648"
+
+# Shared contract addresses. Neither worker reads evm_bridge_address: GET /info
+# serves it, null if unset, and the verifier requires it. With it set, the
+# relayer refuses to start unless it holds a bridge wired to each worker's EVM
+# oracle, the Nimiq network and, if one is configured, the Nimiq bridge; GET /info
+# then serves the Nimiq bridge the EVM bridge names.
+# evm_bridge_address = "0x0000000000000000000000000000000000000000"
+nimiq_oracle_address = "NQ00 0000 0000 0000 0000 0000 0000 0000 0000"
+
+# Logging level/filter (optional, defaults to "info")
+# Examples: "info", "debug", "evm_relayer=debug,hyper=info"
+# log_level = "info"
+
+# API server options (used by the EVM->Nimiq API endpoints)
+# api_port = 8080
+# api_bind_address = "0.0.0.0"
+# Basic auth for the API: set both or neither.
+# api_username = "admin"
+# api_password = "secret_password"
+# api_cors_origins = "https://example.com,https://app.example.com"
+
+# -----------------------------------------------------------------------------
+# EVM -> Nimiq relay (records forwarded through the EVM oracle -> Oracle
+# update on Nimiq)
+# -----------------------------------------------------------------------------
+[evm_to_nimiq]
+enabled = true
+
+# Private key for signing Nimiq oracle update transactions
+# WARNING: Keep this secure! This key must be the owner of the Nimiq oracle contract.
+nimiq_oracle_private_key = "0x0000000000000000000000000000000000000000000000000000000000000000"
+
+# EVM oracle whose DataForwarded logs are relayed, from any source. Falls back
+# to nimiq_to_evm.evm_oracle_address.
+# evm_oracle_address = "0x0000000000000000000000000000000000000001"
+
+# Nimiq network
+network = "test-albatross"
+
+# Optional starting EVM block for the FIRST run (fresh database). Once the
+# monitor has persisted a progress cursor it resumes from that cursor and this
+# value is ignored, so it never re-skips records after a restart. Delete the
+# database to re-seed from start_block.
+# start_block = 50000000
+
+# Polling interval in seconds for EVM block checks (default: 12)
+# polling_interval = 12
+
+# A burn is final, and its Merkle root published to the Nimiq oracle, once
+# the EVM node tags its block finalized; nothing here sets that. The worker
+# runs only on the chains the bridge does (Ethereum, Ethereum Sepolia, Polygon
+# and Polygon Amoy, known by chain ID), and its node must serve the
+# "finalized" tag.
+
+# How many times an oracle update that is not yet included is resubmitted (the same
+# bytes, every 30 s) before the cycle gives up (default: 1); the wait for finality is
+# bounded at oracle_transaction_wait_secs per allowed attempt
+# oracle_transaction_retry_count = 1
+
+# Seconds an oracle update is given per allowed attempt to be finalized by a macro block
+# (default: 600, at least 60, at most 86400)
+# oracle_transaction_wait_secs = 600
+
+# The current_hash of every deep-reorg alarm, as /relay-status lists them, that an operator
+# has reconciled against the chain with that block: their alarms are cleared at start and not
+# raised again.
+# reconciled_deep_reorgs = ["0x..."]
+
+# -----------------------------------------------------------------------------
+# Nimiq -> EVM relay (Nimiq macro headers -> EVM oracle, in order: every one, only the election
+# blocks, or one every few batches, as the oracle was deployed)
+# -----------------------------------------------------------------------------
+# The Nimiq node must still hold every macro block the oracle has yet to receive: give it a
+# [consensus] max_epochs_stored that covers the longest outage to ride out, at 12 hours per epoch.
+# An oracle of election blocks needs none, as a node never prunes an election block. A node that
+# state-synced after an election never had the ones before it, though: the node must have run
+# through the outage.
+[nimiq_to_evm]
+enabled = false
+
+# EVM oracle contract address
+# evm_oracle_address = "0x0000000000000000000000000000000000000001"
+
+# EVM oracle owner key: signs the header submissions and pays their gas
+# evm_private_key = "0x0000000000000000000000000000000000000000000000000000000000000000"
+
+# Seconds between checks for new macro blocks (default: 5)
+# polling_interval = 5
+
+# Most headers one submitMany carries while catching up after an outage (default: 32,
+# at most 128)
+# max_headers_per_submit = 32
+
+# Nimiq bridge account. The worker does not read it. GET /info serves it, or checks
+# the EVM bridge's against it, and the oracle verifier falls back to it. Setting it
+# here and in [oracle_verifier] to different addresses is refused.
+# nimiq_bridge_address = "NQ00 0000 0000 0000 0000 0000 0000 0000 0000"
+
+# -----------------------------------------------------------------------------
+# Independent oracle-root verifier (`oracle-verifier` binary)
+# -----------------------------------------------------------------------------
+# Read-only detector: re-derives every root written to the Nimiq oracle from
+# public chain data, checks every header the EVM oracle stores against the
+# Nimiq chain, that every lock can be minted, and that the wrapped supply is
+# backed. It reuses the endpoints and addresses above, so this section only
+# carries what is its own. Its Nimiq node must be a history node
+# (sync_mode = "history") with index_history: only the oracle's Update
+# transactions show the roots written to it, and a full node drops those of
+# epochs older than its max_epochs_stored. It reads the EVM contracts at most
+# 64 blocks behind the tip, where a full EVM node still serves their state, and
+# no deeper than the block the node tags finalized, and the forwarded records
+# up to the tip. Stored headers are compared only where the Nimiq node
+# still holds their blocks: every node keeps just the election blocks of
+# epochs older than its max_epochs_stored (with the default 1, a checkpoint
+# block lasts 12 to 24 hours on mainnet), so run the verifier every few hours,
+# or a checkpoint header it never saw while its block was kept stays
+# unchecked.
+[oracle_verifier]
+
+# EVM block to start scanning the oracle's DataForwarded and Submitted logs, the
+# bridge's Minted logs and both contracts' configuration changes from: the
+# earlier of the oracle's and the bridge's deployment blocks, so that every
+# record an attested root can commit to, every stored header, every mint, also
+# against an oracle the bridge used before, and every configuration change is
+# observed. Falls back to start_block / evm_to_nimiq.start_block.
+# burns_from_block = 50000000
+
+# Re-run every N seconds instead of exiting after a single round. Leave unset to
+# run once and exit (non-zero when something needs a human), e.g. from cron.
+# Watching, it reads each block's logs and computes each root once; a single run
+# reads every log and computes every root, which takes longer the more blocks
+# hold records (docs/bridge-architecture.md, § 6.3).
+# watch_interval = 300
+
+# Nimiq oracle indices whose finding someone has reviewed. Every write is checked
+# on every round, so a finding alarms until it is listed here; listed, it is only
+# reported, and a new finding stands out.
+# reviewed_nimiq_oracle_indices = [12, 13]
+
+# Every change of the bridge's wiring or lock parsers, of the EVM oracle's
+# header formats, or of either EVM contract's owner, as its log reports it, and
+# every ChangeOwner of the Nimiq oracle, alarms on every round until someone has
+# reviewed it, the deployment's own wiring included. Once someone has reviewed
+# every change up to a block, set it here: the changes up to it, that block's
+# included, are counted but no longer alarm, and a later one does. Unset,
+# nothing has been reviewed. The Nimiq oracle's changes are read from its
+# history: one that does not reach the oracle's creation may miss a change, so
+# the check cannot complete. A block past the newest one the verifier has read
+# every change up to and that can no longer be replaced alarms: on the EVM
+# chain, the block the node tags finalized, which the block it reads at never
+# lies below; on Nimiq, the last macro block. A change up to it could
+# otherwise count as reviewed unseen, and a typo there would hide every change
+# up to it.
+# reviewed_evm_configuration_block = 50000100
+# reviewed_nimiq_configuration_block = 3500000
+
+# Contract addresses, if they are not already set above for the relay workers.
+# nimiq_bridge_address = "NQ00 0000 0000 0000 0000 0000 0000 0000 0000"
+# evm_oracle_address = "0x0000000000000000000000000000000000000001"

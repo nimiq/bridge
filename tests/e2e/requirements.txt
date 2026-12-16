@@ -1,0 +1,5 @@
+pytest>=8
+web3>=6
+tomli-w>=1
+requests>=2.31
+websockets>=13

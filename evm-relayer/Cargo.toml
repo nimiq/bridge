@@ -1,0 +1,68 @@
+[package]
+name = "evm-relayer"
+version = "0.1.0"
+edition = "2021"
+authors = ["The Nimiq Core Development Team <info@nimiq.com>"]
+description = "Relayer of the Nimiq-EVM bridge: Nimiq headers to the EVM oracle, burn records to the Nimiq oracle"
+license = "Apache-2.0"
+
+[lib]
+name = "evm_relayer"
+path = "src/lib.rs"
+
+[[bin]]
+name = "evm-relayer"
+path = "src/main.rs"
+
+[[bin]]
+name = "oracle-verifier"
+path = "src/bin/oracle_verifier.rs"
+
+# Test fixture (Y-14): attest an arbitrary oracle root as a compromised owner.
+[[bin]]
+name = "oracle-attest"
+path = "src/bin/oracle_attest.rs"
+
+[dependencies]
+anyhow = "1.0"
+actix-web = "4.4"
+actix-cors = "0.7"
+actix-web-httpauth = "0.8"
+clap = { version = "4.5", features = ["cargo", "derive"] }
+ethers = { version = "2.0" }
+futures = "0.3"
+hex = "0.4"
+# Computes the verifier's prefix roots in parallel.
+rayon = "1.10"
+# The HTTP client of ethers' provider, built here to give its requests timeouts.
+reqwest = { version = "0.11", default-features = false }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+subtle = "2.6"
+tokio = { version = "1.47", features = ["full"] }
+toml = "0.9"
+tracing = "0.1"
+thiserror = "2.0"
+url = "2.5"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
+
+# Nimiq dependencies - using git dependencies from core-rs-albatross repository (albatross-next branch)
+nimiq-database = { git = "https://github.com/nimiq/core-rs-albatross.git", branch = "albatross-next" }
+nimiq-database-value = { git = "https://github.com/nimiq/core-rs-albatross.git", branch = "albatross-next" }
+nimiq-database-value-derive = { git = "https://github.com/nimiq/core-rs-albatross.git", branch = "albatross-next" }
+nimiq-hash = { git = "https://github.com/nimiq/core-rs-albatross.git", branch = "albatross-next" }
+nimiq-keys = { git = "https://github.com/nimiq/core-rs-albatross.git", branch = "albatross-next" }
+nimiq-primitives = { git = "https://github.com/nimiq/core-rs-albatross.git", branch = "albatross-next" }
+nimiq-rpc-client = { git = "https://github.com/nimiq/core-rs-albatross.git", branch = "albatross-next" }
+# The websocket client behind nimiq-rpc-client, named for its error type: a node that answered
+# versus a lost connection.
+nimiq-jsonrpc-client = { version = "0.5", default-features = false, features = ["websocket-client"] }
+nimiq-serde = { git = "https://github.com/nimiq/core-rs-albatross.git", branch = "albatross-next" }
+nimiq-transaction = { git = "https://github.com/nimiq/core-rs-albatross.git", branch = "albatross-next" }
+nimiq-utils = { git = "https://github.com/nimiq/core-rs-albatross.git", branch = "albatross-next" }
+
+[dev-dependencies]
+# core-rs's macro header, which the verifier's header layout is tested against.
+nimiq-block = { git = "https://github.com/nimiq/core-rs-albatross.git", branch = "albatross-next" }
+tempfile = "3"
+tokio = { version = "1.47", features = ["test-util"] }

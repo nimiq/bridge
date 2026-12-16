@@ -1,0 +1,42 @@
+[package]
+name = "bridge-vectors-gen"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Golden vectors for the lock direction (Nimiq -> EVM), generated with core-rs"
+
+# Standalone: not part of any workspace.
+[workspace]
+
+# core-rs follows albatross-next; the committed Cargo.lock pins the exact commit, so the vectors are
+# reproducible. CI requires the commit in tests/e2e/docker/nimiq-node/PIN, the end-to-end node's:
+# move with `cargo update -p nimiq-block --precise <PIN>` and regenerate.
+[dependencies]
+nimiq-block = { git = "https://github.com/nimiq/core-rs-albatross.git", branch = "albatross-next" }
+nimiq-hash = { git = "https://github.com/nimiq/core-rs-albatross.git", branch = "albatross-next" }
+nimiq-keys = { git = "https://github.com/nimiq/core-rs-albatross.git", branch = "albatross-next" }
+nimiq-mmr = { git = "https://github.com/nimiq/core-rs-albatross.git", branch = "albatross-next" }
+nimiq-primitives = { git = "https://github.com/nimiq/core-rs-albatross.git", branch = "albatross-next", features = ["policy"] }
+nimiq-serde = { git = "https://github.com/nimiq/core-rs-albatross.git", branch = "albatross-next" }
+nimiq-transaction = { git = "https://github.com/nimiq/core-rs-albatross.git", branch = "albatross-next" }
+nimiq-vrf = { git = "https://github.com/nimiq/core-rs-albatross.git", branch = "albatross-next" }
+# MuSig2 signing for the multisig wallet's lock. The store needs a database the vectors do not.
+nimiq-wallet = { git = "https://github.com/nimiq/core-rs-albatross.git", branch = "albatross-next", default-features = false }
+# core-rs verifies ES256 and WebAuthn proofs but has no P-256 signer, so the generator signs them
+# with the p256 crate core-rs verifies with, and encodes WebAuthn challenges as core-rs does.
+base64 = "0.23"
+clap = { version = "4", features = ["derive"] }
+hex = "0.4"
+p256 = { version = "0.14", features = ["ecdsa"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+
+# For examples/rpc_history_proof.rs, which runs core-rs's RPC handlers on a test chain.
+[dev-dependencies]
+nimiq-blockchain = { git = "https://github.com/nimiq/core-rs-albatross.git", branch = "albatross-next" }
+nimiq-blockchain-interface = { git = "https://github.com/nimiq/core-rs-albatross.git", branch = "albatross-next" }
+nimiq-rpc-interface = { git = "https://github.com/nimiq/core-rs-albatross.git", branch = "albatross-next" }
+nimiq-rpc-server = { git = "https://github.com/nimiq/core-rs-albatross.git", branch = "albatross-next" }
+nimiq-test-utils = { git = "https://github.com/nimiq/core-rs-albatross.git", branch = "albatross-next" }
+nimiq-transaction-builder = { git = "https://github.com/nimiq/core-rs-albatross.git", branch = "albatross-next" }
+rand = "0.10"
+tokio = { version = "1", features = ["macros", "rt"] }

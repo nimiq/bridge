@@ -1,0 +1,31 @@
+# Devnet RPC node: syncs from the validator and is the endpoint everything
+# talks to (bridge-tool, relayer, probes). Peering with the validator is what
+# lets RPC-submitted transactions reach the mempool via gossipsub.
+
+[network]
+peer_key_file = "/home/nimiq/peer_key.dat"
+listen_addresses = ["/ip4/0.0.0.0/tcp/8443/ws"]
+allow_loopback_addresses = true
+dht_quorum = 1
+seed_nodes = [
+    { address = "/dns4/nimiq-validator/tcp/8443/ws" },
+]
+
+[consensus]
+network = "unit-albatross"
+min_peers = 1
+sync_mode = "history"
+index_history = true
+
+[database]
+path = "/home/nimiq/db"
+
+[rpc-server]
+bind = "0.0.0.0"
+port = 8648
+
+[log]
+level = "info"
+
+[log.tags]
+mempool = "trace"

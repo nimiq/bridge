@@ -1,0 +1,57 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+*.egg
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.hypothesis/
+
+# Virtualenvs
+venv/
+.venv/
+
+# Secrets — do NOT commit a real config
+config.toml
+
+# Scratch debug scripts and outputs from the burn-flow debugging session
+analyze_*.py
+debug_*.py
+decode_*.py
+compare_*.py
+find_extra_byte.py
+print_*.py
+verify_keypair.py
+build_bridge_burn_tool.py
+check_bridge_contract.py
+correct_bridge_tx_builder.py
+test_actual_tx_build.py
+test_bridge_tx_format.py
+test_build_sample.py
+test_compare_with_script.py
+test_ed25519_signing.py
+test_endianness.py
+test_fixed_tx.py
+test_fixed_tx_simple.py
+test_hex_transaction.py
+test_path_bits.py
+test_rust_tx_submission.py
+test_serialization_fix.py
+test_serialization_fix2.py
+test_signing.py
+test_standalone_builder.py
+test_tx_standalone.py
+CORRECT_TRANSACTION.txt
+TEST_TRANSACTION.txt
+tx_output.txt
+
+# IDE / OS junk
+.vscode/
+.idea/
+.DS_Store
+*.swp
+
+# Build artifacts
+build/
+dist/

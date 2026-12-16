@@ -1,0 +1,7 @@
+{
+  "description": "mintAuthorizationDigest(leaf) of the first lock in history-proofs.json, on its chain and bridge. The bridge tests check it against the contract, and bridge-tool against its own EIP-712 encoding.",
+  "chainId": 31337,
+  "verifyingContract": "0x5fbdb2315678afecb367f032d93f642f64180aa3",
+  "leaf": "0x44ef85d4a7f0697886aa538cbdcb5299162ca9d779fee1d75f7b9ed70ba20f68",
+  "digest": "0x737c320b2b53ba2b82049017e26fd1a3f2284646da77ca89bdf38a3084e2989e"
+}

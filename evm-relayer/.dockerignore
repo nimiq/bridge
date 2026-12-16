@@ -1,0 +1,5 @@
+# Allowlist: a local config.toml holds private keys and must not reach a build layer.
+*
+!Cargo.toml
+!Cargo.lock
+!src/

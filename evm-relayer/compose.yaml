@@ -1,0 +1,31 @@
+# Runs the relayer from this directory. See README.md, "Docker".
+#   cp config.example.toml config.toml   # then fill it in
+#   docker compose up -d --build
+name: evm-relayer
+
+services:
+  relayer:
+    build: .
+    image: evm-relayer:local
+    # A halt exits non-zero and needs a human: alert on restarts.
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    volumes:
+      # A missing config.toml fails the start instead of becoming a directory.
+      - type: bind
+        source: ./config.toml
+        target: /etc/relayer/config.toml
+        read_only: true
+        bind:
+          create_host_path: false
+      # The relay's database: keep it across upgrades.
+      - relayer-data:/data
+    logging:
+      driver: json-file
+      options:
+        max-size: "50m"
+        max-file: "5"
+
+volumes:
+  relayer-data:

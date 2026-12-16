@@ -1,0 +1,20 @@
+{
+  "name": "@nimiq/blake2b",
+  "version": "1.0.0",
+  "description": "Blake2b-256 on the EIP-152 blake2f precompile, shared by the bridge and oracle contracts",
+  "private": true,
+  "files": [
+    "contracts"
+  ],
+  "scripts": {
+    "test": "hardhat test",
+    "compile": "hardhat compile"
+  },
+  "license": "Apache-2.0",
+  "type": "commonjs",
+  "devDependencies": {
+    "@noble/hashes": "^1.8.0",
+    "@nomicfoundation/hardhat-toolbox": "^3.0.0",
+    "hardhat": "^2.19.0"
+  }
+}

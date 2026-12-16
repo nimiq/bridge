@@ -1,0 +1,21 @@
+[network]
+nimiq_rpc_url = "http://localhost:8648"
+evm_rpc_url = "https://polygon-mumbai.g.alchemy.com/v2/test"
+bridge_monitor_url = "http://localhost:3000"
+network_id = "testnet"
+
+[keys]
+nimiq_private_key = "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+evm_private_key = "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+
+[contracts]
+nimiq_oracle_address = "NQ0700000000000000000000000000000000"
+nimiq_bridge_address = "NQ0800000000000000000000000000000000"
+
+[retry]
+max_retries = 5
+initial_retry_delay = 1.0
+max_retry_delay = 60.0
+
+[logging]
+log_level = "INFO"

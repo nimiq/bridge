@@ -1,0 +1,59 @@
+# E2E harness stack. Images are prebuilt by `python tests/e2e/run.py build`.
+# The relayer is started by the bridge-instance test fixture, never with the
+# base stack: its startup validation requires the contracts to be deployed.
+name: interop-e2e
+
+services:
+  # Block producer. Not exposed on the host; transactions can only enter the
+  # network through a peered node (gossipsub cannot publish with zero peers).
+  nimiq-validator:
+    image: interop-e2e/nimiq-node:dev
+    volumes:
+      - ./nimiq-node/validator.toml:/etc/nimiq/client.toml:ro
+
+  # RPC-facing node, peered with the validator. Everything talks to this one.
+  nimiq:
+    image: interop-e2e/nimiq-node:dev
+    depends_on:
+      - nimiq-validator
+    ports:
+      - "8648:8648"
+    volumes:
+      - ./nimiq-node/rpc.toml:/etc/nimiq/client.toml:ro
+
+  anvil:
+    image: ghcr.io/foundry-rs/foundry:latest
+    entrypoint: ["anvil"]
+    # One slot an epoch: anvil tags the block two behind its tip finalized, which the relayer
+    # waits for (configgen.FINALIZED_DEPTH, checked by the stack fixture).
+    # The chain id is the harness's E2E_EVM_CHAIN profile's: only harness/stack.py sets
+    # E2E_EVM_CHAIN_ID. Anything else that starts anvil, such as CI's "Start the chains" step,
+    # starts it as Amoy, so a job under E2E_EVM_CHAIN=ethereum-sepolia must export
+    # E2E_EVM_CHAIN_ID=11155111 there too, or the fixture recreates anvil under the log follower.
+    command: ["--host", "0.0.0.0", "--chain-id", "${E2E_EVM_CHAIN_ID:-80002}", "--block-time", "1", "--slots-in-an-epoch", "1"]
+    ports:
+      - "8545:8545"
+
+  relayer:
+    image: interop-e2e/relayer:dev
+    restart: "no"
+    profiles: ["relayer"]
+    ports:
+      - "8080:8080"
+    volumes:
+      - ./runtime:/data
+    extra_hosts:
+      # Y-17 reroutes the relayer's RPC URLs through fault proxies on the host.
+      - "host.docker.internal:host-gateway"
+
+  # Duplicate relayer deployment for Y-13: same image, keys, and contracts,
+  # its own database and config — started only by the relayer-race test.
+  relayer2:
+    image: interop-e2e/relayer:dev
+    restart: "no"
+    profiles: ["relayer2"]
+    command: ["--config", "/data/current2.toml"]
+    ports:
+      - "8081:8080"
+    volumes:
+      - ./runtime:/data
