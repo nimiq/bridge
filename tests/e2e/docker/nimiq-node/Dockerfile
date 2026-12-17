@@ -11,9 +11,11 @@ ENV PATH="/root/.cargo/bin:${PATH}"
 
 ARG CORE_RS_REF
 WORKDIR /root
-RUN git clone https://github.com/nimiq/core-rs-albatross.git && \
+# Fetch the pinned commit by hash: it need not be on a branch.
+RUN git init core-rs-albatross && \
     cd core-rs-albatross && \
-    git checkout "${CORE_RS_REF}"
+    git fetch --depth 1 https://github.com/nimiq/core-rs-albatross.git "${CORE_RS_REF}" && \
+    git checkout FETCH_HEAD
 # Devnet patch: bake the genesis block at protocol version 3 instead of 1.
 # Upstream, versions only bump at election blocks when current+1 == max_supported;
 # unit-albatross has max_supported 5 and genesis 1, so a fresh chain can never
