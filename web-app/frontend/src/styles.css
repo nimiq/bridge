@@ -1,0 +1,2470 @@
+/* Two shores: gold is Nimiq, violet or blue the EVM chain, and the white band between them the
+   bridge. The border moves to the side where something is to be done.
+
+   What is here first is for wide windows. The layout changes at these widths and heights, which
+   CSS cannot give a name, so each of them stands in as few places as it can:
+
+   1120 px  narrower windows have the links of the header in a menu, and less difference between
+            the sides: "Between phones and desktops"
+    900 px  narrower ones have lower rows, in the same section
+    740 px  narrower ones have one column: "Phones", and what only they or only the others show
+    500 px  lower windows, if they have two columns, are compact: "Low windows"
+
+   Besides, the border leaves room for the links up to 1200 px, the edge of the page no longer grows
+   from 1400 px on (see `--edge`), which the list of the past notices at 2240 px, and phones whose
+   page is zoomed have less than 280 px. One label takes two lines where its side has less than
+   348 px. */
+
+/* Archivo, variable in weight and width, split as Google Fonts does. */
+@font-face {
+  font-family: Archivo;
+  font-style: normal;
+  font-weight: 100 900;
+  font-stretch: 62% 125%;
+  font-display: swap;
+  src: url("./fonts/archivo-latin-ext.woff2") format("woff2");
+  unicode-range:
+    U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329,
+    U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F,
+    U+A720-A7FF;
+}
+@font-face {
+  font-family: Archivo;
+  font-style: normal;
+  font-weight: 100 900;
+  font-stretch: 62% 125%;
+  font-display: swap;
+  src: url("./fonts/archivo-latin.woff2") format("woff2");
+  unicode-range:
+    U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329,
+    U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+/* With a type, these can move from 0 to 1, and all that is made from them moves along. They say
+   where the border leans and what is large, and no length: so nothing slides when the window gets
+   another size. */
+@property --tilt {
+  syntax: "<number>";
+  inherits: false;
+  initial-value: 0;
+}
+@property --done {
+  syntax: "<number>";
+  inherits: false;
+  initial-value: 0;
+}
+@property --is-big {
+  syntax: "<number>";
+  inherits: false;
+  initial-value: 0;
+}
+@property --is-small {
+  syntax: "<number>";
+  inherits: false;
+  initial-value: 0;
+}
+
+:root {
+  --ink: #1c1233;
+  --gold: #f5b82e;
+  --white: #fff;
+  /* Both on white only. */
+  --red: #c8102e;
+  --muted: #6a6478;
+
+  --big: clamp(32px, 6.9vw, 88px);
+  --mid: clamp(30px, 5.8vw, 74px);
+  --small: clamp(28px, 4.7vw, 60px);
+  /* The rows that the names and the numbers stand in, at the bottom of each. */
+  --name-height: 96px;
+  --number-height: 116px;
+  /* Beside the camera of a phone there is nothing to read or to press. */
+  --beside: max(env(safe-area-inset-left, 0px), env(safe-area-inset-right, 0px));
+  --above: env(safe-area-inset-top, 0px);
+  --below: env(safe-area-inset-bottom, 0px);
+  --edge: max(clamp(20px, 4vw, 56px), var(--beside));
+  --top: calc(77.75px + var(--above));
+  /* For main.ts. */
+  --columns: 2;
+}
+
+*,
+::before,
+::after {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  background: var(--gold);
+  color: var(--ink);
+  font:
+    16px/1.45 Archivo,
+    system-ui,
+    sans-serif;
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+
+h1,
+h2,
+h3,
+p,
+ol {
+  margin: 0;
+}
+ol {
+  padding: 0;
+  list-style: none;
+}
+
+button,
+input {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+}
+button {
+  cursor: pointer;
+}
+[aria-disabled="true"] {
+  cursor: default;
+}
+a {
+  color: inherit;
+}
+
+:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 3px;
+}
+
+/* For screen readers only. */
+.unseen {
+  position: absolute;
+  overflow: hidden;
+  width: 1px;
+  height: 1px;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.icon {
+  flex: none;
+  display: block;
+  width: 30px;
+  height: 30px;
+  fill: none;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.icon circle {
+  fill: currentColor;
+  stroke: none;
+}
+.icon--chevron {
+  width: 14px;
+  height: 14px;
+}
+.icon--menu {
+  width: 26px;
+  height: 26px;
+}
+
+/* ── The header, which lies over both sides ─────────────────────────── */
+
+.top {
+  position: absolute;
+  z-index: 4;
+  inset: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 24px;
+  height: var(--top);
+  padding: var(--above) var(--edge) 0;
+}
+.top__mark {
+  font-size: 18px;
+  font-stretch: 125%;
+  font-weight: 800;
+}
+.top__links {
+  display: flex;
+  gap: 0 22px;
+  color: var(--white);
+  font-size: 15px;
+  font-weight: 600;
+}
+/* The menus that the links are in where they have no room here. The script looks whether their
+   buttons are shown, so that only the styles know the widths. */
+.top__drop,
+.top__menu {
+  display: none;
+}
+.top__link {
+  padding: 11.2px 0;
+  text-decoration: none;
+}
+.top__link[aria-current] {
+  font-weight: 800;
+  text-decoration: underline 3px;
+  text-underline-offset: 6px;
+}
+.top__link:focus-visible {
+  outline-color: var(--white);
+}
+.top__dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-left: 7px;
+  border-radius: 50%;
+  background: #7ce8d3;
+}
+.top__alarm {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  margin-left: 7px;
+  border-radius: 50%;
+  background: var(--white);
+  color: var(--red);
+  font-size: 13px;
+  font-weight: 900;
+  line-height: 1;
+}
+
+/* ── The colours of the EVM chain ───────────────────────────────────── */
+
+main,
+.sheet {
+  /* Until it is known which chain it is. */
+  --evm: var(--ink);
+  --evm-line: var(--white);
+  /* For lines that are there many times. */
+  --evm-rule: var(--white);
+}
+:is(main, .sheet)[data-evm="polygon"] {
+  --evm: #5426c9;
+  --evm-line: #bba6ff;
+  --evm-rule: #9a80f0;
+}
+:is(main, .sheet)[data-evm="ethereum"] {
+  --evm: #4c6ce7;
+  --evm-line: #cfd8fb;
+  --evm-rule: #9fb0f3;
+}
+
+/* ── The two sides ──────────────────────────────────────────────────── */
+
+/* The rows are the names, the band, what is to be done, and the strips of other transfers. Both
+   sides share them. The first row and the one above the strips are for the room that is left. */
+.shores {
+  /* How far the border moves to the side with the next step, and further once that is done. */
+  --step: 10%;
+  --more: 6%;
+  --left: calc(50% + var(--tilt) * (var(--step) + var(--done) * var(--more)));
+
+  position: relative;
+  display: grid;
+  grid-template-columns: var(--left) minmax(0, 1fr);
+  grid-template-rows: 0 auto auto auto 1fr auto;
+  min-height: 100vh;
+  min-height: 100dvh;
+  transition:
+    --tilt 400ms cubic-bezier(0.25, 0, 0, 1),
+    --done 400ms cubic-bezier(0.25, 0, 0, 1);
+}
+.shores[data-lean^="nimiq"] {
+  --tilt: 1;
+}
+.shores[data-lean^="evm"] {
+  --tilt: -1;
+}
+.shores[data-lean$="-done"] {
+  --done: 1;
+}
+/* A longer name. */
+.shores[data-lean="nimiq-done"][data-evm="ethereum"] {
+  --more: 3%;
+}
+/* The links of the header stay on the violet. */
+@media (max-width: 1200px) {
+  .shores[data-lean="nimiq-done"] {
+    --more: 3%;
+  }
+}
+
+.side {
+  --size: calc(
+    var(--is-big) * var(--big) + var(--is-small) * var(--small) +
+      (1 - var(--is-big) - var(--is-small)) * var(--mid)
+  );
+  --sink: 3px;
+
+  grid-row: 1 / 7;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: subgrid;
+  background: var(--shore);
+  color: var(--on-shore);
+  transition:
+    --is-big 400ms cubic-bezier(0.25, 0, 0, 1),
+    --is-small 400ms cubic-bezier(0.25, 0, 0, 1);
+}
+.side[data-size="big"] {
+  --is-big: 1;
+  --sink: 0px;
+}
+.side[data-size="small"] {
+  --is-small: 1;
+  --sink: 6px;
+}
+.side--nimiq {
+  --shore: var(--gold);
+  --on-shore: var(--ink);
+  --line: var(--ink);
+
+  grid-column: 1;
+}
+.side--evm {
+  --shore: var(--evm);
+  --on-shore: var(--white);
+  --line: var(--evm-line);
+
+  grid-column: 2;
+}
+/* After a button of it has gone: the ring stands at its name, not around half of the page. */
+.side:focus-visible {
+  outline: none;
+}
+.side:focus-visible .side__title > span,
+/* And after another page has led here. */
+h1:focus-visible ~ .side--nimiq .side__title > span {
+  outline: 2px solid;
+  outline-offset: 3px;
+}
+.side--evm :is(.side__name, .side__act) :focus-visible {
+  outline-color: var(--white);
+}
+
+.side__name,
+.side__band,
+.side__act {
+  min-width: 0;
+  padding: 0 var(--edge);
+}
+
+/* Over the band, as the account menus reach into it. */
+.side__name {
+  position: relative;
+  z-index: 3;
+  grid-row: 2;
+  align-self: end;
+  padding-top: calc(var(--top) + 36px);
+  padding-bottom: 32px;
+}
+.side__name h2 {
+  font-size: inherit;
+}
+.side__title,
+.side__suffix {
+  display: block;
+  font-stretch: 125%;
+  font-weight: 800;
+}
+.side__title {
+  display: flex;
+  align-items: flex-end;
+  height: var(--name-height);
+  font-size: var(--size);
+  letter-spacing: -0.02em;
+  line-height: 1;
+}
+.side__title > span {
+  margin-bottom: var(--sink);
+}
+.side__suffix {
+  margin-top: 6px;
+  font-size: 24px;
+  line-height: 1.2;
+}
+
+.side__band {
+  container-type: inline-size;
+  grid-row: 3;
+  padding-top: 30px;
+  padding-bottom: 34px;
+  background: var(--white);
+  color: var(--ink);
+}
+
+.side__act {
+  grid-row: 4;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 12px;
+  padding-top: 32px;
+  padding-bottom: calc(48px + var(--below));
+}
+/* One of them may know more of its chain, so both begin at the top. */
+.shores--facts .side__name {
+  align-self: start;
+}
+/* What is known of a chain, where the Transfer page has the account. */
+.side__fact {
+  margin-top: 12px;
+}
+.side__long {
+  overflow-wrap: anywhere;
+}
+.side__heading {
+  font-size: clamp(24px, 2.8vw, 36px);
+  font-stretch: 125%;
+  font-weight: 800;
+  letter-spacing: -0.01em;
+  line-height: 1.15;
+  text-wrap: balance;
+}
+.side__text {
+  max-width: 360px;
+  overflow-wrap: anywhere;
+}
+/* Wider where the next step is, and more so below a heading. */
+.shores[data-state="welcome"] .side__text,
+.shores[data-active="nimiq"] .side--nimiq .side__text,
+.shores[data-active="evm"] .side--evm .side__text,
+.side__heading ~ .side__text {
+  max-width: 400px;
+}
+.shores[data-active="both"] .side__heading ~ .side__text,
+.shores[data-active="nimiq"] .side--nimiq .side__heading ~ .side__text,
+.shores[data-active="evm"] .side--evm .side__heading ~ .side__text {
+  max-width: 440px;
+}
+.shores[data-state="again"][data-active] .side .side__heading ~ .side__text,
+.shores[data-state="unsure"][data-active] .side .side__heading ~ .side__text {
+  max-width: 460px;
+}
+.shores[data-state="unclear"][data-active] .side .side__heading ~ .side__text {
+  max-width: 520px;
+}
+/* A heading beside the next step is not the page's first. */
+.shores[data-active="nimiq"] .side--evm .side__heading,
+.shores[data-active="evm"] .side--nimiq .side__heading {
+  font-size: 26px;
+}
+
+/* ── The account, and its menu ──────────────────────────────────────── */
+
+.account__none {
+  min-height: 46.4px;
+  margin-top: 12px;
+  font-weight: 700;
+}
+/* The name gives way, the address does not. */
+.account__name {
+  display: flex;
+  min-width: 0;
+  white-space: nowrap;
+}
+.account__label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.account__address {
+  flex: none;
+}
+.account__balance {
+  min-height: 1.45em;
+}
+
+.menu {
+  position: relative;
+}
+.menu__button {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  min-height: 45px;
+  margin: 1px 0 -11px;
+  font-weight: 700;
+  text-align: left;
+}
+.menu__panel {
+  position: absolute;
+  z-index: 5;
+  top: 37px;
+  left: 0;
+  width: 260px;
+  max-width: 100%;
+  padding: 6px;
+  border-radius: 8px;
+  background: var(--ink);
+  color: var(--white);
+}
+.menu__hint {
+  padding: 12px 16px 8px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.menu__item {
+  display: block;
+  width: 100%;
+  min-height: 48px;
+  padding: 0 16px;
+  border-radius: 4px;
+  font-weight: 700;
+  text-align: left;
+}
+.menu__item:not([aria-disabled]):hover {
+  background: #3a2c5c;
+}
+.menu__item[aria-disabled] {
+  opacity: 0.6;
+}
+.menu__panel :focus-visible {
+  outline-color: var(--white);
+  outline-offset: -5px;
+}
+
+/* ── The band ───────────────────────────────────────────────────────── */
+
+.number__label {
+  font-weight: 600;
+}
+.number--muted {
+  color: var(--muted);
+}
+.number--alarm .number__label {
+  color: var(--red);
+}
+.number__line {
+  display: flex;
+  align-items: flex-end;
+  height: var(--number-height);
+  padding-bottom: 4px;
+}
+.number--edit .number__line {
+  padding-bottom: 0;
+  border-bottom: 4px solid var(--shore);
+}
+/* Where the focus is, instead of a ring. */
+.number--edit .number__line:focus-within {
+  border-color: var(--ink);
+}
+.number[data-invalid] .number__line {
+  border-color: var(--red);
+}
+/* As large as its side says, and smaller if its characters would not fit into the column. */
+.number__text {
+  margin-bottom: var(--sink);
+  font-size: min(var(--size), calc(100cqi / (var(--chars) * 0.74)));
+  font-stretch: 125%;
+  font-weight: 800;
+  letter-spacing: -0.03em;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+/* High enough for a finger, with its digits on the line of the other side's. */
+input.number__text {
+  width: 100%;
+  padding-top: max(0px, 44px - 1lh);
+}
+input.number__text::placeholder,
+.number__text--none {
+  color: var(--muted);
+  opacity: 1;
+}
+.number--outline .number__text {
+  color: transparent;
+  -webkit-text-stroke: 2px var(--ink);
+}
+
+.number__error {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+  color: var(--red);
+  font-weight: 700;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+.number[data-invalid] .number__error {
+  margin: 8px 0 -8px;
+  line-height: 1.45;
+}
+.number__error--linked {
+  flex-wrap: wrap;
+  gap: 0 8px;
+  margin: 5.6px 0 -16.4px;
+  line-height: 1.45;
+}
+.number__error a {
+  padding: 10.4px 0;
+  color: var(--ink);
+}
+.number__error a:hover {
+  color: var(--evm);
+}
+.number__sign {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--red);
+  color: var(--white);
+  font-size: 14px;
+  font-weight: 900;
+  line-height: 1;
+}
+
+/* ── The sign on the border ─────────────────────────────────────────── */
+
+.sign {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: clamp(44px, 5vw, 64px);
+  height: clamp(44px, 5vw, 64px);
+  border-radius: 50%;
+  background: var(--ink);
+  color: var(--white);
+}
+.sign--alarm {
+  background: var(--red);
+}
+.sign--border {
+  position: relative;
+  z-index: 2;
+  grid-area: 3 / 1 / 4 / 3;
+  align-self: center;
+  margin-left: var(--left);
+  translate: -50% 0;
+}
+/* The way that the other click would take. */
+button.sign--border .icon__to-nimiq {
+  opacity: 0.4;
+}
+.shores[data-lean="evm"] button.sign--border .icon__to-nimiq {
+  opacity: 1;
+}
+.shores[data-lean="evm"] button.sign--border .icon__to-evm {
+  opacity: 0.4;
+}
+
+/* ── What is to be done ─────────────────────────────────────────────── */
+
+.steps {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: 100%;
+  max-width: 420px;
+  font-weight: 600;
+}
+.steps__step {
+  display: flex;
+  justify-content: space-between;
+  gap: 0 16px;
+}
+/* An address in it has no spaces to break at. */
+.steps__step > :first-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.steps__time {
+  font-variant-numeric: tabular-nums;
+}
+
+.check {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  max-width: 420px;
+  margin: -4px 0;
+  padding: 10px 0;
+  cursor: pointer;
+}
+.check input {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  accent-color: var(--ink);
+  cursor: pointer;
+}
+
+.buttons {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 12px;
+  width: 100%;
+}
+.buttons--row {
+  flex-flow: row wrap;
+  align-items: center;
+  gap: 12px 24px;
+}
+
+.button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  max-width: 340px;
+  min-height: 64px;
+  padding: 4px 12px;
+  border: 2px solid transparent;
+  border-radius: 8px;
+  font-size: 19px;
+  font-weight: 700;
+  line-height: normal;
+  overflow-wrap: anywhere;
+  text-align: center;
+  text-decoration: none;
+}
+.button--go {
+  background: var(--ink);
+  color: var(--white);
+}
+.side--evm .button--go {
+  background: var(--white);
+  color: var(--ink);
+}
+.button--later,
+.button--waiting,
+.button--loading,
+.button--outline {
+  border-color: var(--line);
+}
+/* The server is asked, not a wallet: a ring that turns, before the words. */
+.button--loading::before {
+  content: "";
+  flex: none;
+  width: 18px;
+  height: 18px;
+  margin-right: 10px;
+  border: 2.5px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  animation: turn 0.8s linear infinite;
+}
+@keyframes turn {
+  to {
+    transform: rotate(1turn);
+  }
+}
+/* Not possible now, whatever it is otherwise. */
+.button--later,
+.side .button--go[aria-disabled],
+.button--outline[aria-disabled] {
+  border: 2px dashed var(--line);
+  background: none;
+  color: inherit;
+}
+.button--outline {
+  min-height: 52px;
+  font-size: 17px;
+}
+.button--plain {
+  justify-content: flex-start;
+  width: auto;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0;
+  border: 0;
+  font-size: 16px;
+  text-align: left;
+  text-decoration: underline;
+}
+/* A question, which may take two lines. */
+.button--armed {
+  line-height: 1.45;
+}
+.button--plain[aria-disabled] {
+  text-decoration-style: dashed;
+}
+/* Several to choose from, as the wallets of a browser. */
+.buttons--several {
+  gap: 8px;
+}
+.buttons--several > :where(.button:not(.button--plain)) {
+  min-height: 54px;
+}
+/* The large ones above the texts and the others below them, though all are read after them. */
+.buttons--around {
+  display: contents;
+}
+.side__text:has(~ .buttons--around) {
+  order: 1;
+}
+.buttons--around > :not(.button--go, .button--waiting, .button--loading) {
+  order: 2;
+}
+.buttons--around.buttons--several > .button--go + .button--go {
+  margin-top: -4px;
+}
+/* Beside another one it is as wide as it has to be. */
+.buttons--row:has(> .button--plain) > .button:not(.button--plain) {
+  flex: 0 1 260px;
+}
+
+/* ── Other open transfers ───────────────────────────────────────────── */
+
+.strips {
+  grid-area: 6 / 1 / 7 / 3;
+  z-index: 1;
+  display: grid;
+  gap: 10px;
+  margin-bottom: 48px;
+}
+.strip {
+  position: relative;
+  display: grid;
+  grid-template-columns: var(--left) minmax(0, 1fr);
+  align-items: center;
+  background: var(--white);
+}
+.strip__half {
+  min-width: 0;
+  padding: 14px var(--edge);
+}
+.strip__half b {
+  font-size: 22px;
+  font-stretch: 125%;
+  font-weight: 800;
+}
+.strip__half--last {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+}
+.strip__show {
+  min-height: 44px;
+  padding: 0 22px;
+  border: 2px solid var(--ink);
+  border-radius: 8px;
+  font-weight: 700;
+}
+.sign--small {
+  position: absolute;
+  top: 50%;
+  left: var(--left);
+  width: 40px;
+  height: 40px;
+  translate: -50% -50%;
+}
+.sign--small .icon {
+  width: 20px;
+  height: 20px;
+}
+
+/* ── Status ─────────────────────────────────────────────────────────── */
+
+.relay__number {
+  font-size: var(--small);
+  font-stretch: 125%;
+  font-weight: 800;
+  letter-spacing: -0.03em;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+.relay__number > span {
+  font-size: min(1em, calc(100cqi / (var(--chars) * 0.74)));
+}
+.relay__word {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 700;
+}
+.relay__word::before {
+  content: "";
+  flex: none;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.relay--good .relay__word::before {
+  background: #12805c;
+}
+.relay--bad .relay__word {
+  color: var(--red);
+}
+.relay--none {
+  color: var(--muted);
+}
+.relay .number__label {
+  color: var(--ink);
+}
+
+.button--refresh {
+  max-width: 200px;
+}
+/* Not dashed: it is at work. */
+.button--refresh[aria-disabled] {
+  border-style: solid;
+}
+
+/* ── Configuration ──────────────────────────────────────────────────── */
+
+/* One click selects all of it. */
+.address,
+.facts td {
+  user-select: all;
+}
+.address {
+  margin: 8px 0 4px;
+  font-size: clamp(15px, 1.55vw, 26px);
+  font-weight: 700;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+/* Three groups in a line, one below the other. */
+.address--nimiq {
+  max-width: 14.5em;
+  margin-bottom: 2px;
+  font-size: clamp(19px, 2.2vw, 28px);
+  font-stretch: 125%;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.3;
+}
+.address__group {
+  display: inline-block;
+  min-width: 3.5em;
+  margin: 0 9px 2px 0;
+}
+.copy__error {
+  color: var(--red);
+  font-weight: 700;
+}
+
+.facts {
+  width: 100%;
+  border-spacing: 0;
+  table-layout: fixed;
+}
+.facts :is(th, td) {
+  padding: 10px 0;
+  border-bottom: 1px solid var(--evm-rule);
+  text-align: left;
+  vertical-align: top;
+}
+.facts th {
+  width: 27%;
+  padding-inline-end: 12px;
+  font-weight: 400;
+}
+.facts td {
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+.facts__evm {
+  font-size: clamp(13px, 1.17vw, 18px);
+}
+.facts__pair {
+  white-space: nowrap;
+}
+
+/* ── History ────────────────────────────────────────────────────────── */
+
+.past {
+  /* Where the colour changes. */
+  --border: 50%;
+
+  display: flex;
+  flex-direction: column;
+  min-height: 100vh;
+  min-height: 100dvh;
+  padding-top: calc(var(--top) + 48px);
+  background: linear-gradient(to right, var(--gold) var(--border), var(--evm) var(--border));
+}
+
+.list {
+  width: 100%;
+  border-spacing: 0;
+  table-layout: fixed;
+}
+.list :is(th, td) {
+  padding: 12px;
+  text-align: left;
+}
+.list thead th {
+  padding-top: 0;
+  padding-bottom: 18px;
+  font-weight: 600;
+  vertical-align: bottom;
+}
+/* The fourth begins at the border, as all else on that side. */
+.list :is(th, td):nth-child(1) {
+  width: 28%;
+  padding-left: var(--edge);
+}
+.list :is(th, td):nth-child(2) {
+  width: 19.5%;
+}
+.list :is(th, td):nth-child(3) {
+  width: 5%;
+  padding-right: 0;
+  padding-left: 0;
+}
+.list :is(th, td):nth-child(4) {
+  width: 25.5%;
+  padding-left: calc(var(--edge) - 2.5vw);
+}
+/* There the edge no longer grows, so the fourth has to begin nearer to the border. */
+@media (min-width: 2240px) {
+  .list :is(th, td):nth-child(2) {
+    width: 21%;
+  }
+  .list :is(th, td):nth-child(3) {
+    width: 2%;
+  }
+  .list :is(th, td):nth-child(4) {
+    width: 27%;
+    padding-left: calc(var(--edge) - 1vw);
+  }
+}
+.list :is(th, td):nth-child(5) {
+  width: 22%;
+  padding-right: var(--edge);
+}
+.list thead th:nth-child(n + 3) {
+  color: var(--white);
+}
+.list .list__name,
+.none__names .list__name {
+  font-size: clamp(28px, 4vw, 52px);
+  font-stretch: 125%;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  line-height: 1;
+}
+.list__suffix {
+  display: block;
+  margin-top: 6px;
+  font-size: 18px;
+  letter-spacing: 0;
+  line-height: 1.2;
+}
+
+/* The gap below a row shows both sides. */
+.row > * {
+  border-bottom: 10px solid transparent;
+  background: var(--white);
+  background-clip: padding-box;
+  font-variant-numeric: tabular-nums;
+  font-weight: 400;
+  line-height: 1.4;
+  vertical-align: middle;
+}
+.row__way .sign {
+  position: static;
+  margin: 0 auto;
+  translate: none;
+}
+.row__end {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+/* A line below the status may wrap instead of coming close to the button. */
+.row__end--noted {
+  gap: 16px;
+}
+.row__alarm {
+  color: var(--red);
+}
+/* Where it has no column of its own. */
+.row__date {
+  display: none;
+}
+.row__show {
+  flex: none;
+  min-height: 44px;
+  padding: 0 16px;
+  border: 2px solid var(--ink);
+  border-radius: 8px;
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.cell {
+  container-type: inline-size;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+}
+.cell__title {
+  font-size: min(21px, calc(100cqi / (var(--chars) * 0.72)));
+  font-stretch: 125%;
+  font-weight: 800;
+  white-space: nowrap;
+}
+/* Large enough for a finger, without taking more room. */
+.cell__link {
+  padding: 11px 0;
+  margin: -11px 0;
+  text-underline-offset: 2px;
+}
+.cell__link:focus-visible {
+  outline: none;
+}
+.cell__link:focus-visible > span {
+  outline: 2px solid;
+  outline-offset: 3px;
+}
+.cell__link:hover {
+  color: var(--evm);
+}
+
+.past__older {
+  align-self: flex-start;
+  width: 220px;
+  min-height: 52px;
+  margin-top: 6px;
+  margin-left: calc(var(--border) - 110px);
+  border-radius: 8px;
+  background: var(--white);
+  font-size: 17px;
+  font-weight: 700;
+}
+.past__older:focus-visible {
+  outline-offset: -7px;
+}
+
+.past__end {
+  display: grid;
+  grid-template-columns: var(--border) minmax(0, 1fr);
+  margin-top: 30px;
+}
+.past__end > *,
+.past__searches > * {
+  min-width: 0;
+  padding: 0 var(--edge);
+}
+.past__note {
+  grid-area: 1 / 1;
+  max-width: calc(460px + 2 * var(--edge));
+  font-size: 15px;
+}
+.past__searches {
+  display: contents;
+}
+.past__clear {
+  grid-area: 1 / 2;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 10px;
+  color: var(--white);
+}
+.past__clear .button {
+  text-align: right;
+}
+.past__lock {
+  grid-area: 2 / 1;
+}
+.past__burn {
+  grid-area: 2 / 2;
+  color: var(--white);
+}
+.past [data-shore="evm"]:is(.past__clear, .past__burn) :focus-visible {
+  outline-color: var(--white);
+}
+
+.find {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.past__searches > .find {
+  padding-top: 28px;
+  padding-bottom: 36px;
+}
+.find__heading {
+  font-size: 20px;
+  font-stretch: 125%;
+  font-weight: 800;
+}
+.find__line {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.find__field {
+  flex: 1 1 220px;
+  min-width: 0;
+  min-height: 52px;
+  padding: 0 14px;
+  border-radius: 8px;
+  background: var(--white);
+  color: var(--ink);
+  text-overflow: ellipsis;
+}
+.find__button {
+  min-height: 52px;
+  padding: 0 20px;
+  border: 2px solid var(--ink);
+  border-radius: 8px;
+  font-weight: 700;
+}
+.past__burn .find__button {
+  border-color: var(--evm-line);
+}
+/* The longer words take the room of the others, so that nothing moves. */
+.find__button {
+  position: relative;
+}
+.find__idle {
+  visibility: hidden;
+}
+.find__busy {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 14px;
+  white-space: nowrap;
+}
+/* What went wrong, red on white wherever it is. */
+.told {
+  padding: 10px 14px;
+  border-radius: 8px;
+  background: var(--white);
+  color: var(--red);
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
+/* Nothing in the list: its names, and one row that says so. */
+.none__names,
+.none {
+  display: grid;
+  grid-template-columns: var(--border) minmax(0, 1fr);
+}
+.none__names > *,
+.none > * {
+  min-width: 0;
+  padding: 0 var(--edge);
+}
+.none__names {
+  padding-bottom: 18px;
+}
+.none__names > :last-child {
+  color: var(--white);
+}
+.none {
+  align-items: center;
+  padding: 24px 0;
+  background: var(--white);
+}
+.none__title {
+  font-size: 21px;
+  font-stretch: 125%;
+  font-weight: 800;
+  line-height: 1.4;
+}
+.none__new {
+  max-width: 220px;
+  min-height: 52px;
+  font-size: 17px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .shores,
+  .side {
+    transition: none;
+  }
+  /* The words say it. */
+  .button--loading::before {
+    display: none;
+  }
+}
+
+/* With the colours of the system, its ring is around the field, too, and the line has no colour of
+   its own to tell the focus by. */
+@media (forced-colors: none) {
+  input.number__text:focus-visible {
+    outline: none;
+  }
+}
+@media (forced-colors: active) {
+  .top__dot,
+  .menu__panel {
+    border: 1px solid;
+  }
+}
+
+/* ── Between phones and desktops ────────────────────────────────────── */
+
+@media (width < 1120px) {
+  .top__links {
+    display: none;
+  }
+  .address--nimiq {
+    display: grid;
+    grid-template-columns: repeat(3, max-content);
+    gap: 2px 18px;
+  }
+  .address__group {
+    min-width: 0;
+    margin: 0;
+  }
+}
+
+/* Two columns, with the links of the header in a menu. */
+@media (740px <= width < 1120px) {
+  :root {
+    --top: calc(76px + var(--above));
+  }
+  .side__text,
+  .past__note {
+    text-wrap: pretty;
+  }
+  .top__drop {
+    display: block;
+  }
+
+  /* The band is nearer to the middle of a high window. */
+  .shores {
+    grid-template-rows: 1fr auto auto auto 1.3fr auto;
+  }
+  .shores[data-lean][data-evm] {
+    --step: 7%;
+    --more: 0%;
+  }
+
+  /* The addresses of the contracts take two lines. */
+  .address:not(.address--nimiq) {
+    font-size: 17px;
+  }
+  .address--nimiq {
+    margin-bottom: 4px;
+  }
+  .facts__evm {
+    display: block;
+    font-size: 15px;
+  }
+
+  /* The past has four columns: when it was stands below what became of it. The third one has the
+     border in its middle. */
+  .past {
+    --border: calc(33% + 20px);
+  }
+  .list :is(th, td):nth-child(1) {
+    width: 33%;
+  }
+  .list :is(th, td):nth-child(2),
+  .row__note {
+    display: none;
+  }
+  .list :is(th, td):nth-child(3) {
+    width: 40px;
+  }
+  .list :is(th, td):nth-child(4) {
+    width: 29%;
+    padding-right: 0;
+    padding-left: 14px;
+  }
+  .list :is(th, td):nth-child(5) {
+    width: auto;
+  }
+  .row__date {
+    display: inline;
+  }
+  .row__end {
+    gap: 16px;
+  }
+  .find__heading {
+    font-size: 18px;
+  }
+  .cell__title.fitted--long {
+    font-size: max(12px, min(21px, calc(100cqi / (var(--chars) * 0.72))));
+    line-height: 1.25;
+    text-wrap: balance;
+  }
+
+  /* Where the first visit's label takes two lines on one side, it has them on both, so that the
+     numbers stay on one line. */
+  @container (width < 348px) {
+    .shores[data-state="welcome"] .number__label {
+      display: flex;
+      align-items: flex-end;
+      min-height: 2lh;
+    }
+  }
+}
+@media (740px <= width < 900px) {
+  :root {
+    --name-height: 72px;
+    --number-height: 88px;
+  }
+}
+
+.top__drop .menu__button {
+  justify-content: center;
+  width: 44px;
+  max-width: none;
+  height: 44px;
+  min-height: 0;
+  margin: 0 -9px 0 0;
+  color: var(--white);
+}
+.top__drop .menu__button:focus-visible {
+  outline-color: var(--white);
+}
+.top__drop .menu__panel {
+  top: 50px;
+  right: 0;
+  left: auto;
+  width: 240px;
+  max-width: none;
+}
+.top__drop .top__link {
+  display: flex;
+  align-items: center;
+  min-height: 48px;
+  padding: 0 16px;
+  border-radius: 4px;
+  font-weight: 700;
+}
+.top__drop .top__link[aria-current] {
+  font-weight: 800;
+}
+.top__drop .top__link:hover {
+  background: #3a2c5c;
+}
+.top__drop .top__dot,
+.top__drop .top__alarm {
+  margin-left: 9px;
+}
+
+/* ── Low windows ────────────────────────────────────────────────────── */
+
+/* As those of a phone that is held sideways: as much of the next step as there is room for. */
+@media (width >= 740px) and (height < 500px) {
+  :root {
+    --big: 38px;
+    --mid: 34px;
+    --small: 30px;
+    --name-height: 40px;
+    --number-height: 54px;
+    --top: calc(48px + var(--above));
+  }
+  .shores {
+    grid-template-rows: 1fr auto auto auto 1.3fr auto;
+  }
+  .side,
+  .side[data-size="small"] {
+    --sink: 1px;
+  }
+  .side__name {
+    padding-top: var(--top);
+    padding-bottom: 10px;
+  }
+  .side__band {
+    padding-top: 8px;
+    padding-bottom: 10px;
+  }
+  .number__text {
+    line-height: 1.15;
+  }
+  .sign--border {
+    width: 44px;
+    height: 44px;
+  }
+  .side__suffix {
+    margin-top: 2px;
+    font-size: 20px;
+  }
+  .side__act {
+    padding-top: 14px;
+    padding-bottom: calc(8px + var(--below));
+  }
+  .side__act:has(> :is(.buttons:not(.buttons--around), .button, .facts):last-child),
+  .side__act:has(> .buttons--around > :is(.button--plain, .button--outline)) {
+    padding-bottom: calc(16px + var(--below));
+  }
+  .steps {
+    gap: 4px;
+    line-height: 1.3;
+  }
+  .button:not(.button--plain) {
+    min-height: 52px;
+  }
+  .strips {
+    margin-bottom: calc(14px + var(--below));
+  }
+  .past {
+    padding-top: calc(var(--top) + 12px);
+  }
+}
+
+/* ── The menu of a phone ────────────────────────────────────────────── */
+
+.top__button {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex: none;
+  width: 44px;
+  height: 44px;
+}
+
+/* Over the whole screen, and as long as it is open the page behind it does not scroll. */
+.sheet {
+  --edge: max(20px, var(--beside));
+
+  width: 100%;
+  max-width: none;
+  height: 100vh;
+  height: 100dvh;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  background: var(--gold);
+  color: var(--ink);
+  line-height: 1.4;
+}
+.sheet[open] {
+  display: flex;
+  flex-direction: column;
+}
+:root:has(.sheet[open]) {
+  overflow: hidden;
+}
+.sheet__first {
+  flex: 1 0 auto;
+}
+.sheet__top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: calc(14px + var(--above)) var(--edge) 0;
+}
+.sheet .top__mark {
+  align-self: auto;
+  margin: 0;
+  font-size: 17px;
+}
+.sheet__links {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  padding: 26px var(--edge) 0;
+}
+.sheet .top__link {
+  display: flex;
+  align-items: center;
+  min-height: 58px;
+  padding: 0;
+  font-size: 32px;
+  font-stretch: 125%;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+}
+.sheet .top__link[aria-current] {
+  text-decoration-thickness: 4px;
+  text-underline-offset: 8px;
+}
+.sheet .top__link:focus-visible {
+  outline-color: var(--ink);
+  outline-offset: -4px;
+}
+.sheet .top__dot {
+  width: 12px;
+  height: 12px;
+  margin-left: 12px;
+}
+.sheet .top__alarm {
+  width: 26px;
+  height: 26px;
+  margin-left: 12px;
+  font-size: 18px;
+  letter-spacing: 0;
+}
+.sheet__account {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 20px var(--edge) 22px;
+}
+.sheet__account--evm {
+  --line: var(--evm-line);
+
+  padding: 22px var(--edge) calc(34px + var(--below));
+  background: var(--evm);
+  color: var(--white);
+}
+.sheet__account--evm :focus-visible {
+  outline-color: var(--white);
+}
+.sheet .account__none {
+  min-height: 0;
+  margin: 0;
+}
+.sheet__hint {
+  overflow-wrap: anywhere;
+}
+.sheet__buttons {
+  display: flex;
+  gap: 24px;
+}
+.sheet .account__name {
+  font-weight: 700;
+}
+.sheet .account > * {
+  margin: 0;
+}
+
+/* ── Phones ─────────────────────────────────────────────────────────── */
+
+/* One side below the other, Nimiq above. The side with the next step is large and takes the room
+   that is left, and the other one shrinks to its name and a summary. Which side is what stands in
+   `data-part`: see TransferPage.vue. */
+@media (width < 740px) {
+  :root {
+    --edge: max(20px, var(--beside));
+    --top: calc(58px + var(--above));
+    --columns: 1;
+  }
+  body {
+    line-height: 1.4;
+  }
+
+  .top__menu {
+    display: block;
+  }
+  .top {
+    align-items: flex-end;
+  }
+  .top__mark {
+    align-self: center;
+    margin-top: 14px;
+    font-size: 17px;
+  }
+
+  .shores {
+    display: flex;
+    flex-direction: column;
+    padding-bottom: var(--below);
+    background: var(--evm);
+    transition: none;
+  }
+  .side {
+    --size: 68px;
+
+    display: flex;
+    flex: 1 0 auto;
+    flex-direction: column;
+    transition: none;
+  }
+  .side--nimiq {
+    padding-top: var(--top);
+  }
+  .side[data-size] {
+    --sink: 0px;
+  }
+  .side[data-part="rest"] {
+    flex: 0 0 auto;
+  }
+  /* Two halves, if there is room for what they say. */
+  .shores[data-state="crossing"] .side {
+    flex: 1 0 0;
+  }
+
+  /* The name, with the room that is left above it. */
+  .side__name {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    z-index: auto;
+    align-self: stretch;
+    margin-top: auto;
+    padding: 20px var(--edge);
+  }
+  /* Below the sign that reaches into it. */
+  button.sign--border + .side[data-part="next"] .side__name {
+    padding-top: 34px;
+  }
+  .side__title {
+    display: block;
+    height: auto;
+    /* The longest name fits into 320 px. */
+    font-size: min(52px, 14.6vw);
+    line-height: 1.05;
+  }
+  .side__title > span {
+    margin: 0;
+  }
+  .side__suffix {
+    margin-top: 2px;
+    font-size: 22px;
+  }
+  .side[data-part="rest"] .side__name {
+    margin-top: 0;
+    padding: 18px var(--edge) 0;
+  }
+  .side[data-part="rest"] .side__title {
+    font-size: 30px;
+  }
+  .side[data-part="rest"] .side__suffix {
+    font-size: 18px;
+  }
+
+  /* Who is connected is behind "Menu", but for the side with the next step. */
+  .account__name {
+    font-weight: 700;
+  }
+  .account > * + * {
+    margin-top: 2px;
+  }
+  .account__none {
+    min-height: 0;
+    margin: 0;
+  }
+  .side:is([data-part="rest"], [data-part="from"], [data-part="to"]) :is(.account, .account__none),
+  .side[data-part="either"] .account__none {
+    display: none;
+  }
+
+  /* The other side in short. */
+  .side__summary {
+    display: flex;
+    flex-direction: column;
+    padding: 12px var(--edge) 22px;
+    overflow-wrap: anywhere;
+  }
+  .side--nimiq:has(+ button.sign--border) .side__summary {
+    padding-bottom: 36px;
+  }
+  .side__red {
+    padding: 14px var(--edge) 16px;
+    background: var(--white);
+    color: var(--ink);
+  }
+  .side__red .number__error {
+    margin: 0;
+  }
+  .side[data-part="rest"] .side__band,
+  .side[data-part="rest"]:not([data-more]) .side__act,
+  .side[data-part="rest"]
+    .side__act:not(:has(> :is(h3, p, .check):not(.wide), .button:not(.button--later))),
+  .side[data-part="rest"] :is(.steps, .button--later),
+  .side[data-part="rest"] .buttons:not(:has(> :not(.button--later))),
+  .side:is([data-part="either"], [data-part="from"]) .side__band {
+    display: none;
+  }
+
+  /* The band, and the number in it. */
+  .side__band {
+    padding: 18px var(--edge) 20px;
+  }
+  .number__line {
+    height: 78.8px;
+    padding: 2px 0;
+  }
+  .number--edit .number__line {
+    height: 82.8px;
+    padding: 2px 0;
+  }
+  .number__text {
+    line-height: 1.1;
+  }
+  /* Safari would zoom in on smaller ones. */
+  input.number__text {
+    min-height: 44px;
+    padding-top: 0;
+    font-size: max(16px, min(var(--size), calc(100cqi / (var(--chars) * 0.74))));
+  }
+  .number--alarm .number__label {
+    font-weight: 700;
+  }
+  .number[data-invalid] .number__error {
+    margin: 8px 0 -4px;
+    line-height: 1.4;
+  }
+  .number__error--linked {
+    margin: 4px 0 -14px;
+    line-height: 1.4;
+  }
+  .number__error a {
+    padding: 11px 0;
+  }
+  /* The keyboard leaves little room. */
+  .number {
+    scroll-margin-block: 12px;
+  }
+
+  /* Above the white strip of the red line, if there is no summary in between. */
+  .shores .side[data-part] .side__name:has(+ .side__red) {
+    padding-bottom: 14px;
+  }
+
+  /* What is to be done. */
+  .side__act {
+    padding: 20px var(--edge) 40px;
+  }
+  .side__act:has(.side__heading:not(.wide)) {
+    padding-bottom: 26px;
+  }
+  .shores[data-state="retry"] .side[data-part="next"] .side__act {
+    padding-bottom: 36px;
+  }
+  .side__act:has(.check) {
+    padding: 14px var(--edge) 24px;
+  }
+  /* Above the sign that reaches into it. */
+  .side--nimiq:has(+ button.sign--border) .side__act {
+    padding-bottom: 40px;
+  }
+  .shores .side .side__text {
+    max-width: 440px;
+  }
+  .shores .side .side__heading {
+    font-size: 24px;
+  }
+  .button {
+    max-width: 440px;
+  }
+  .button:not(.button--plain) {
+    min-height: 60px;
+  }
+  .button.button--outline {
+    min-height: 52px;
+  }
+  .side[data-part="either"] .button.button--outline {
+    min-height: 60px;
+    font-size: 19px;
+  }
+  .side__act .button--plain {
+    justify-content: center;
+    width: 100%;
+    min-height: 44px;
+    text-align: center;
+  }
+  .buttons--row {
+    flex-flow: column;
+    align-items: flex-start;
+    gap: 12px;
+  }
+  .buttons--row:has(> .button--plain) > .button:not(.button--plain) {
+    flex: none;
+  }
+  .check {
+    margin: 0;
+    padding: 10px 0;
+  }
+  .side__act .copy__error {
+    max-width: 440px;
+    padding: 10px 14px;
+    border-radius: 8px;
+    background: var(--white);
+  }
+
+  /* What the passive side says itself, if the summary is not enough. */
+  .side--nimiq[data-part="rest"]:has(.side__heading) .side__name {
+    padding-top: 14px;
+  }
+  .side[data-part="rest"] .side__act {
+    padding-top: 12px;
+    padding-bottom: 22px;
+  }
+  .shores .side[data-part="rest"] .side__heading {
+    font-size: 20px;
+  }
+
+  /* Right below the summary, without the room that would be left at its end. */
+  .side__summary + .side__band + .side__act {
+    margin-top: -22px;
+  }
+  .side--nimiq:has(+ button.sign--border) .side__summary + .side__band + .side__act {
+    margin-top: -36px;
+  }
+
+  /* The first visit: what the bridge does, between the sides. */
+  .side[data-part="either"] .side__name {
+    padding-bottom: 0;
+  }
+  .side[data-part="either"] .side__act {
+    padding: 12px var(--edge) 26px;
+  }
+  .side--evm[data-part="either"] .side__act {
+    padding-bottom: 32px;
+  }
+  .side__example {
+    padding: 16px var(--edge);
+    background: var(--white);
+  }
+  .side__rate {
+    margin-bottom: 6px;
+    font-size: 20px;
+    font-stretch: 125%;
+    font-weight: 800;
+    line-height: 1.25;
+    text-wrap: balance;
+  }
+
+  /* While it crosses, the number stands at the border, and the open step beside it. */
+  .side[data-part="from"] .side__name {
+    padding: 16px var(--edge) 0;
+  }
+  .side--evm[data-part="from"] .side__name {
+    margin-top: 0;
+    padding-top: 24px;
+  }
+  .side[data-part="from"] .side__act {
+    padding: 12px var(--edge) 24px;
+  }
+  .side--nimiq[data-part="to"] .side__name {
+    padding: 16px var(--edge) 0;
+  }
+  .side--nimiq[data-part="to"] .side__act {
+    margin-bottom: auto;
+    padding: 12px var(--edge) 24px;
+  }
+  .side--nimiq[data-part="to"] .side__band,
+  .side--evm[data-part="to"] .side__name {
+    display: none;
+  }
+  .side__underway {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    padding: 20px var(--edge);
+  }
+  .side__late {
+    margin-top: auto;
+    padding: 0 var(--edge);
+    font-size: inherit;
+  }
+  .side__late--band {
+    container-type: inline-size;
+    margin: 0;
+    padding: 18px var(--edge) 20px;
+    background: var(--white);
+    color: var(--ink);
+  }
+  .side--evm[data-part="to"] .side__act {
+    padding: 12px var(--edge) 32px;
+  }
+  /* For hours there is nothing but its time to read. */
+  .shores[data-state="long"] .side__late {
+    margin-top: 0;
+    padding-top: 20px;
+  }
+  .shores[data-state="long"] .side--evm .side__act {
+    flex: 1 0 auto;
+  }
+  .shores[data-state="long"] .side--evm .buttons {
+    margin-top: auto;
+    padding-top: 8px;
+  }
+
+  /* Done: where the funds are, and of the other side only its colour. */
+  .shores[data-state="done"] .side[data-part="next"] .side__name {
+    display: none;
+  }
+  .side__arrived {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    margin-top: auto;
+    padding: 20px var(--edge);
+  }
+  .side__arrived h2 {
+    font-size: 44px;
+    font-stretch: 125%;
+    font-weight: 800;
+    letter-spacing: -0.02em;
+    line-height: 1.05;
+  }
+  .side__who {
+    padding: 20px var(--edge) 0;
+  }
+  .side__who + .side__act {
+    padding-top: 32px;
+  }
+  .shores[data-state="done"] .side[data-part="rest"]:not([data-more]) > * {
+    display: none;
+  }
+  .shores[data-state="done"] .side--nimiq[data-part="rest"]:not([data-more]) {
+    padding-bottom: 14px;
+  }
+  .shores[data-state="done"] .side--evm[data-part="rest"]:not([data-more]) {
+    min-height: 72px;
+  }
+  .shores[data-state="done"] .side__act .button--plain {
+    min-height: 60px;
+    border: 2px solid var(--line);
+    font-size: 19px;
+    text-decoration: none;
+  }
+
+  /* The sign on the border switches the direction. Without that it is not there. */
+  .icon--way {
+    rotate: 90deg;
+  }
+  .sign--border {
+    z-index: 3;
+    align-self: flex-end;
+    width: 56px;
+    height: 56px;
+    margin: -28px var(--edge);
+    translate: none;
+  }
+
+  /* History: what it is on gold, and the list and all else on the colour of the EVM chain. */
+  .past {
+    padding-top: 0;
+    padding-bottom: var(--below);
+    background: var(--evm);
+  }
+  .past__title,
+  .past__kept {
+    padding: 0 var(--edge);
+    background: var(--gold);
+  }
+  .past__title {
+    padding-top: calc(18px + var(--top));
+    font-size: 44px;
+    font-stretch: 125%;
+    font-weight: 800;
+    letter-spacing: -0.02em;
+    line-height: 1.05;
+  }
+  .past__kept {
+    padding-top: 12px;
+    padding-bottom: 22px;
+  }
+  .list,
+  .list tbody {
+    display: block;
+  }
+  .list {
+    padding-top: 10px;
+  }
+  .list thead {
+    display: none;
+  }
+  /* Both cells are as large as the row, and share its two lines: the first one has the sign and the
+     amount, the second one all that is below that, and the button. */
+  .row {
+    display: grid;
+    grid-template-rows: auto auto;
+    margin-bottom: 10px;
+    background: var(--white);
+  }
+  .list .row:last-child {
+    margin-bottom: 0;
+  }
+  .list .row > :is(th, td) {
+    grid-area: 1 / 1 / 3 / 2;
+    display: grid;
+    grid-template-rows: subgrid;
+    grid-template-columns: minmax(0, 1fr);
+    width: auto;
+    min-width: 0;
+    padding: 12px var(--edge);
+    border: 0;
+    background: none;
+  }
+  .list .row > th {
+    position: relative;
+  }
+  .row__title {
+    container-type: inline-size;
+    display: grid;
+    align-items: center;
+    min-height: 26.6px;
+    margin-right: 90px;
+    margin-left: 54px;
+  }
+  .row__title b {
+    font-size: min(19px, calc(100cqi / (var(--chars) * 0.74)));
+    font-stretch: 125%;
+    font-weight: 800;
+    line-height: 26.6px;
+    white-space: nowrap;
+  }
+  /* It takes two lines before it gets too small. */
+  .row__title .fitted--long {
+    font-size: max(12px, min(19px, calc(100cqi / (var(--chars) * 0.74))));
+    line-height: 1.25;
+    text-wrap: balance;
+  }
+  .row__title .sign {
+    position: absolute;
+    top: 50%;
+    left: var(--edge);
+    translate: 0 -50%;
+  }
+  .row__end {
+    grid-row: 1 / 3;
+    display: grid;
+    grid-template-rows: subgrid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    row-gap: 0;
+    min-height: 44px;
+    padding-left: 54px;
+  }
+  .row__end > p {
+    grid-area: 2 / 1;
+  }
+  .row__show {
+    grid-area: 1 / 2 / 3 / 3;
+  }
+  .row__end b:not(.row__alarm) {
+    font-weight: 400;
+  }
+  .row__when {
+    color: #5b5470;
+    font-size: 15px;
+  }
+  .past__older {
+    width: calc(100% - 2 * var(--edge));
+    max-width: 440px;
+    margin: 20px var(--edge) 0;
+  }
+  .past__end {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    margin-top: 20px;
+    padding-bottom: 22px;
+    color: var(--white);
+    --line: var(--evm-line);
+  }
+  .past__older + .past__end {
+    margin-top: 12px;
+  }
+  .past__end > * {
+    margin: 0 var(--edge);
+    padding: 0;
+  }
+  .past__find {
+    width: calc(100% - 2 * var(--edge));
+    max-width: 440px;
+  }
+  .past__searches:not([data-open]) {
+    display: none;
+  }
+  .past__searches {
+    display: flex;
+    flex-direction: column;
+    gap: 20px;
+    padding: 8px 0 12px;
+  }
+  .past__searches > .find {
+    padding: 0;
+  }
+  .past__lock .find__button {
+    border-color: var(--evm-line);
+  }
+  .past__end :focus-visible {
+    outline-color: var(--white);
+  }
+  .past__clear {
+    align-items: center;
+    max-width: 440px;
+  }
+  .past__clear .button {
+    text-align: center;
+  }
+  .none__names {
+    display: none;
+  }
+  .none {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 16px;
+    margin-top: 10px;
+    padding: 20px 0;
+  }
+  .none__new {
+    max-width: 440px;
+  }
+
+  /* Status and Configuration: what is said about both sides stands at the top. */
+  .shores--facts .side__name {
+    align-self: stretch;
+  }
+  .side__head {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    padding: 18px var(--edge) 10px;
+  }
+  .side__head .side__heading {
+    text-wrap: wrap;
+  }
+  .shores--facts .side__title {
+    font-size: 30px;
+  }
+  .shores--facts .side__suffix {
+    font-size: 18px;
+  }
+  .shores--facts .side__name {
+    gap: 0;
+    padding: 10px var(--edge) 14px;
+  }
+  .shores--facts .side__name h2 {
+    margin-bottom: 12px;
+  }
+  .side__fact {
+    margin: 0;
+  }
+  .shores--facts .side--evm .side__name {
+    margin-top: 0;
+    padding-top: 18px;
+  }
+  .shores--facts .side--evm {
+    flex: 0 0 auto;
+  }
+  .shores--status .side__head .side__heading {
+    font-size: 36px;
+    letter-spacing: -0.02em;
+    line-height: 1.05;
+  }
+  .shores--config .side__head {
+    padding-bottom: 8px;
+  }
+  .shores--config .side__head .side__heading {
+    font-size: 32px;
+    letter-spacing: -0.02em;
+    line-height: 1.05;
+  }
+
+  .shores--status .side--nimiq .side__name {
+    padding-bottom: 20px;
+  }
+  .shores--status .side--evm .side__band,
+  .shores--status .side--nimiq .side__act {
+    display: none;
+  }
+  .relay {
+    position: relative;
+    padding-left: 54px;
+  }
+  .relay + .relay {
+    margin-top: 16px;
+  }
+  .relay .sign {
+    top: 0;
+    left: 0;
+    translate: none;
+  }
+  .relay__number {
+    container-type: inline-size;
+    font-size: 34px;
+    letter-spacing: -0.02em;
+  }
+  .shores--status .side--evm .side__name {
+    padding-top: 20px;
+    padding-bottom: 0;
+  }
+  .shores--status .side__act {
+    padding: 12px var(--edge) 28px;
+  }
+  .button--refresh {
+    max-width: 440px;
+  }
+
+  .shores--config .side__fact b {
+    font-weight: 400;
+  }
+  .address {
+    font-size: min(24px, 6.2vw);
+    font-stretch: 110%;
+    line-height: 1.3;
+  }
+  .address--nimiq {
+    font-size: 23px;
+    font-stretch: 125%;
+  }
+  .side__all {
+    user-select: all;
+    overflow-wrap: anywhere;
+  }
+  .side__oracle-evm {
+    font-size: min(14px, 3.55vw);
+  }
+  .shores--config .side--nimiq .side__act {
+    padding: 12px var(--edge) 18px;
+  }
+  .shores--config .side--evm .side__act {
+    flex: 1 0 auto;
+    padding: 12px var(--edge) 26px;
+  }
+
+  .strips {
+    gap: 10px;
+    margin: 0;
+    padding-bottom: 20px;
+    background: var(--evm);
+  }
+  .strips.narrow {
+    padding: 0;
+  }
+  .strip {
+    grid-template-columns: 40px minmax(0, 1fr);
+    gap: 14px;
+    padding: 12px var(--edge);
+  }
+  .strip .sign {
+    position: static;
+    grid-area: 1 / 1;
+    translate: none;
+  }
+  .strip__half {
+    grid-area: 1 / 2;
+    padding: 0;
+  }
+  .strip__half b {
+    font-size: 19px;
+  }
+  .strip__half--last {
+    display: contents;
+  }
+  .strip__half--last > p {
+    grid-area: 1 / 2;
+  }
+  .strip__show {
+    grid-area: 1 / 3;
+    padding: 0 18px;
+  }
+}
+
+/* A phone whose page is zoomed to 200 % has half its width. What is large shrinks, what stands side
+   by side goes one below the other, and text stays as large as text. */
+@media (width < 280px) {
+  .side__title,
+  .side[data-part="rest"] .side__title,
+  .shores--facts .side__title {
+    font-size: 13vw;
+  }
+  .side__arrived h2,
+  .past__title {
+    font-size: 13vw;
+  }
+  .shores--facts .side__head .side__heading,
+  .sheet .top__link {
+    font-size: 9.6vw;
+  }
+  .sheet .top__link {
+    min-height: 44px;
+  }
+  .sheet__buttons {
+    flex-wrap: wrap;
+    gap: 0 24px;
+  }
+
+  /* The sign has no room beside the name. */
+  button.sign--border + .side .side__name {
+    padding-top: 34px;
+  }
+  .account__name {
+    display: block;
+    font-size: 15px;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  /* The whole page is larger already. */
+  input.number__text {
+    font-size: min(var(--size), calc(100cqi / (var(--chars) * 0.74)));
+  }
+
+  .row,
+  .list .row > :is(th, td) {
+    display: block;
+  }
+  .list .row > th {
+    padding-bottom: 0;
+  }
+  .list .row > td {
+    padding-top: 0;
+  }
+  .row__title {
+    container-type: normal;
+    margin-right: 0;
+  }
+  .row__title b {
+    font-size: 17px;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .row__title .sign {
+    top: 12px;
+    translate: none;
+  }
+  .row__end {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    row-gap: 6px;
+  }
+
+  .strip__show {
+    grid-area: 2 / 2;
+    justify-self: start;
+  }
+
+  .relay__number {
+    font-size: 15px;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .relay__number > span {
+    font-size: 1em;
+  }
+  .address {
+    font-size: 17px;
+  }
+  .address--nimiq {
+    grid-template-columns: repeat(2, max-content);
+    font-size: 19px;
+  }
+  .side__oracle-evm {
+    font-size: 14px;
+  }
+}
+
+/* ── What only one of both says ─────────────────────────────────────── */
+
+/* Wide screens say it in the words of `.wide`, phones in those of `.narrow`. This is stronger than
+   whatever else says how something is laid out. */
+@media (width >= 740px) {
+  .narrow {
+    display: none !important;
+  }
+}
+@media (width < 740px) {
+  .wide {
+    display: none !important;
+  }
+}
