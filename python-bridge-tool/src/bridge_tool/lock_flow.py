@@ -21,7 +21,7 @@ import sys
 import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, NoReturn
 
 import click
 from web3 import Web3
@@ -33,7 +33,13 @@ from .address import (
 )
 from .config import BridgeConfig
 from .conversion import parse_nim_amount
-from .errors import BridgeOrchestratorError, EvmClientError, NimiqClientError
+from .errors import (
+    BridgeOrchestratorError,
+    EvmClientError,
+    NimiqClientError,
+    TransactionRefusedError,
+    TransferFailedError,
+)
 from .evm_client import EvmClient, require_bridge_wiring
 from .evm_mint import MintCall, OracleState
 from .lock_proof import (
@@ -49,6 +55,7 @@ from .mint_tx_builder import build_lock_recipient_data, build_signed_lock_transa
 from .nimiq_client import NimiqClient
 from .nimiq_lock import normalize_tx_hash
 from .nimiq_rpc_wallet_ws import NimiqWalletRPCError
+from .progress import ProgressFn, emit
 from .retry import TransientError
 
 logger = logging.getLogger(__name__)
@@ -65,10 +72,6 @@ _HEADER_POLL_SECONDS = 2.0
 
 # The exit status of `mint` for a lock that can mint, but not yet: sysexits' EX_TEMPFAIL.
 EXIT_NOT_YET = 75
-
-
-class _LockFailed(BridgeOrchestratorError):
-    """The lock was included but failed on Nimiq, so it never mints."""
 
 
 class NotYetMintable(BridgeOrchestratorError):
@@ -198,7 +201,7 @@ class LockFlow:
             except NimiqWalletRPCError as e:
                 tx = await rpc.get_transaction_by_hash(tx_hash)
                 if tx and tx.get("executionResult") is False:
-                    raise _LockFailed(f"Lock {tx_hash} failed on Nimiq") from e
+                    raise TransferFailedError(f"Lock {tx_hash} failed on Nimiq") from e
                 if not tx:
                     raise BridgeOrchestratorError(
                         f"The Nimiq node does not know lock {tx_hash}: it was not included, or "
@@ -282,14 +285,17 @@ class LockFlow:
         fee_luna: int = 0,
         wait: bool = True,
         on_sent: Callable[[str], None] | None = None,
+        progress: ProgressFn | None = None,
     ) -> dict[str, Any]:
         """Lock `value_luna` for minting to `evm_destination`.
 
         The nonce is `mintNonces` + 1: the tool runs one transfer at a time, so a lock left
         unminted takes the nonce of the next lock to the same destination. With `wait`, waits for
         the macro block that covers the lock and checks its proof. `on_sent` gets the lock's hash
-        once it may have reached the network; errors redact hashes.
+        once it may have reached the network; errors redact hashes. `progress` is told of each of
+        `LOCK_STEPS`.
         """
+        emit(progress, "lock_check", "start", destination=evm_destination, value_luna=value_luna)
         if not validate_eth_address(evm_destination):
             raise BridgeOrchestratorError(f"Invalid EVM address: {evm_destination}")
         destination = Web3.to_checksum_address(evm_destination)
@@ -298,8 +304,13 @@ class LockFlow:
             # The bridge never mints to it, so the lock's NIM would stay locked.
             raise BridgeOrchestratorError("A lock to the zero address can never be minted")
         target = await self._lock_target()
+        emit(progress, "lock_check", "done", destination=destination)
 
+        emit(progress, "lock_nonce", "start")
         nonce = await self.evm_client.get_mint_nonce(target.evm_bridge, destination) + 1
+        emit(progress, "lock_nonce", "done", nonce=nonce)
+
+        emit(progress, "lock_send", "start")
         head = await self.nimiq_client.rpc_wallet.get_block_number()
         tx, tx_hash, _sender = build_signed_lock_transaction(
             sender_private_key_hex=self.config.nimiq_private_key,
@@ -320,6 +331,7 @@ class LockFlow:
             "Lock sent",
             extra={"tx_hash": tx_hash.hex(), "nonce": nonce, "destination": destination},
         )
+        emit(progress, "lock_send", "done", nimiq_tx_hash=tx_hash.hex())
 
         result: dict[str, Any] = {
             "nimiq_tx_hash": tx_hash.hex(),
@@ -331,9 +343,10 @@ class LockFlow:
         }
         if not wait:
             return result
+        emit(progress, "lock_final", "start")
         try:
             proven = await self._prove_lock(tx_hash.hex(), target)
-        except _LockFailed:
+        except TransferFailedError:
             raise
         except BridgeOrchestratorError as e:
             # The lock is out; `mint` proves it once it is final.
@@ -351,8 +364,16 @@ class LockFlow:
             head = await self.nimiq_client.rpc_wallet.get_block_number()
         except Exception as e:
             logger.warning(f"Lock final, but when it becomes mintable is unknown: {e}")
+            emit(progress, "lock_final", "done", macro_block_number=proven.final_at)
             return result
         result["mintable_at_block"] = mintable_at
+        emit(
+            progress,
+            "lock_final",
+            "done",
+            macro_block_number=proven.final_at,
+            mintable_at_block=mintable_at,
+        )
         if mintable_at != proven.final_at:
             result["note"] = (
                 f"Mintable once the EVM oracle stores {_stored_block(oracle, mintable_at)}, "
@@ -367,8 +388,8 @@ class LockFlow:
         """Send the signed lock, resending the same bytes if the connection fails.
 
         A refusal of the first attempt means the lock was not sent. After a lost connection the
-        node may already hold it, so a refusal then is only logged, and a node that stays out of
-        reach leaves the lock possibly sent.
+        node may already hold it, so a refusal then is only logged. A node that stays out of
+        reach, or fails after its mempool took the lock, leaves the lock possibly sent.
         """
         maybe_sent = False
         for attempt in range(1, _BROADCAST_ATTEMPTS + 1):
@@ -381,26 +402,39 @@ class LockFlow:
                 with contextlib.suppress(NimiqClientError):
                     await self.nimiq_client.connect()
                 continue
-            except NimiqClientError as e:
+            except TransactionRefusedError as e:
                 if not maybe_sent:
                     raise BridgeOrchestratorError(f"The Nimiq node refused the lock: {e}") from e
                 logger.warning(f"The node refused the resent lock, which it may already hold: {e}")
                 break
+            except NimiqClientError as e:
+                self._lock_maybe_sent(tx_hash, on_sent, f"The Nimiq node failed to send it: {e}", e)
             if sent != tx_hash:
                 raise BridgeOrchestratorError(
                     f"The Nimiq node reported transaction {sent} for lock {tx_hash}"
                 )
             break
         else:
-            if on_sent:
-                on_sent(tx_hash)
-            raise BridgeOrchestratorError(
-                "Could not reach the Nimiq node to broadcast the lock, which may still have been "
-                "sent. Do not lock again: a new lock would carry the same nonce. Once it is "
-                "included, mint it with `mint` and its hash."
+            self._lock_maybe_sent(
+                tx_hash, on_sent, "Could not reach the Nimiq node to broadcast it"
             )
         if on_sent:
             on_sent(tx_hash)
+
+    @staticmethod
+    def _lock_maybe_sent(
+        tx_hash: str,
+        on_sent: Callable[[str], None] | None,
+        reason: str,
+        cause: Exception | None = None,
+    ) -> NoReturn:
+        """Report the hash of a lock whose broadcast failed with an unknown outcome, and raise."""
+        if on_sent:
+            on_sent(tx_hash)
+        raise BridgeOrchestratorError(
+            f"The lock may have been sent. {reason}. Do not lock again: a new lock would carry the "
+            "same nonce. Once it is included, mint it with `mint` and its hash."
+        ) from cause
 
     # ---- mint: prove the lock on the EVM chain --------------------------------------------------------
 
@@ -409,14 +443,16 @@ class LockFlow:
         nimiq_tx_hash: str,
         authorize: bool = False,
         signature: bytes | None = None,
+        progress: ProgressFn | None = None,
     ) -> dict[str, Any]:
         """Mint the lock `nimiq_tx_hash`, or authorize a sponsor to.
 
         The lock's history proof and header come from the Nimiq node, which needs the history
         index. A full node prunes the lock's epoch after about a day, so a later mint needs a
-        history node.
+        history node. `progress` is told of each of `MINT_STEPS`.
         """
         tx_hash = normalize_tx_hash(nimiq_tx_hash)
+        emit(progress, "mint_check", "start", nimiq_tx_hash=tx_hash)
         # Checked first, so a missing start block does not surface only after the waits.
         self.evm_client.oracle_scan_floor()
         target = await self._lock_target()
@@ -455,8 +491,21 @@ class LockFlow:
                 f"The configured EVM key is {account}, but only the lock's destination "
                 f"{destination} can mint it or authorize a sponsor"
             )
-        if oracle.stored_height_from(proven.proven_at) != proven.proven_at:
+        emit(
+            progress,
+            "mint_check",
+            "done",
+            destination=destination,
+            nonce=lock.nonce,
+            value_luna=lock.value,
+            macro_block_number=proven.final_at,
+        )
+
+        stored_at = oracle.stored_height_from(proven.proven_at)
+        emit(progress, "mint_header", "start", mintable_at_block=stored_at)
+        if stored_at != proven.proven_at:
             proven = await self._prove_lock(tx_hash, target, oracle)
+        emit(progress, "mint_header", "done", mintable_at_block=proven.proven_at)
 
         proof, parsed = proven.proof, proven.parsed
         leaf = proof.leaf
@@ -469,6 +518,7 @@ class LockFlow:
             "macro_block_number": proven.final_at,
             "proven_at_block": proof.block_number,
         }
+        emit(progress, "mint_oracle", "start")
         try:
             # The bridge picks the parser by the version the header's history was written under,
             # which on an election block depends on the oracle having stored it.
@@ -480,6 +530,9 @@ class LockFlow:
             )
         except EvmClientError as e:
             raise BridgeOrchestratorError(f"Lock {tx_hash} cannot mint yet: {e}") from e
+        emit(progress, "mint_oracle", "done", oracle_height=state.latest_height)
+
+        emit(progress, "mint_send", "start")
         try:
             call = await self._mint_call(target, proven, state)
             if authorize:
@@ -496,7 +549,16 @@ class LockFlow:
             sig = self.evm_client.sign_mint_authorization(
                 target.evm_chain_id, target.evm_bridge, leaf
             )
+            emit(progress, "mint_send", "done")
             return {**summary, "status": "authorized", "signature": "0x" + sig.hex()}
+        emit(
+            progress,
+            "mint_send",
+            "done",
+            evm_tx_hash="0x" + minted["tx_hash"].removeprefix("0x"),
+            evm_block_number=minted["block_number"],
+            oracle_index=call.index,
+        )
         return {
             **summary,
             "status": "minted",

@@ -19,6 +19,10 @@ class NimiqClientError(Exception):
         super().__init__(sanitized_message)
 
 
+class TransactionRefusedError(NimiqClientError):
+    """The Nimiq node did not take a transaction, so it was not sent. The message is the reason."""
+
+
 class EvmClientError(Exception):
     """Base exception for EVM client errors.
 
@@ -53,3 +57,8 @@ class BridgeOrchestratorError(Exception):
 
         sanitized_message = sanitize_error_message(message)
         super().__init__(sanitized_message)
+
+
+class TransferFailedError(BridgeOrchestratorError):
+    """A lock or burn that was included but failed on its chain, so it moved nothing and its nonce
+    is still free."""

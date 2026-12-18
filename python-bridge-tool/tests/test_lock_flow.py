@@ -13,7 +13,13 @@ from web3.exceptions import Web3RPCError
 
 from bridge_tool.address import bytes_to_nimiq_address
 from bridge_tool.config import BridgeConfig
-from bridge_tool.errors import BridgeOrchestratorError, EvmClientError, NimiqClientError
+from bridge_tool.errors import (
+    BridgeOrchestratorError,
+    EvmClientError,
+    NimiqClientError,
+    TransactionRefusedError,
+    TransferFailedError,
+)
 from bridge_tool.evm_mint import EvmMintMixin, OracleState, mint_authorization_typed_data
 from bridge_tool.lock_flow import EXIT_NOT_YET, LockFlow, NotYetMintable, _about, lock, mint
 from bridge_tool.lock_proof import (
@@ -129,6 +135,7 @@ class FakeNimiq:
         self.proofs: dict[str, tuple[HistoryProof, bytes]] = {}
         self.sent: list[bytes] = []
         self.refuse = False
+        self.push_error: Exception | None = None
         self.transport_failures = 0
         self.proof_error: Exception | None = None
         self.on_send = None
@@ -146,7 +153,9 @@ class FakeNimiq:
             self.transport_failures -= 1
             raise TransientError("connection reset")
         if self.refuse:
-            raise NimiqClientError("RPC error: insufficient funds")
+            raise TransactionRefusedError("Insufficient funds: needed 1, but has balance 0")
+        if self.push_error:
+            raise self.push_error
         self.sent.append(raw_tx)
         return content_hash(raw_tx).hex()
 
@@ -324,9 +333,18 @@ class TestLock:
     async def test_a_refused_lock_fails_and_reports_no_hash(self, flow):
         reported = []
         flow.nimiq_client.refuse = True
-        with pytest.raises(BridgeOrchestratorError, match="refused the lock"):
+        with pytest.raises(BridgeOrchestratorError, match="refused the lock: Insufficient funds"):
             await flow.execute_lock_flow(DESTINATION, 100_000, on_sent=reported.append)
         assert not reported
+
+    async def test_a_node_that_fails_after_taking_the_lock_leaves_it_possibly_sent(self, flow):
+        """The node broadcasts only after its mempool took the lock, so it may still go through."""
+        attempts, reported = [], []
+        flow.nimiq_client.on_send = attempts.append
+        flow.nimiq_client.push_error = NimiqClientError("RPC error: Internal error (no peers)")
+        with pytest.raises(BridgeOrchestratorError, match=r"no peers\)\. Do not lock again"):
+            await flow.execute_lock_flow(DESTINATION, 100_000, on_sent=reported.append)
+        assert reported == [content_hash(attempts[0]).hex()]
 
     async def test_a_lost_connection_resends_the_same_bytes(self, flow, monkeypatch):
         monkeypatch.setattr("bridge_tool.lock_flow.asyncio.sleep", _no_sleep)
@@ -362,7 +380,7 @@ class TestLock:
 
     async def test_a_failed_lock_fails(self, flow):
         flow.nimiq_client.on_send = lambda tx: flow.nimiq_client.include(tx, ok=False)
-        with pytest.raises(BridgeOrchestratorError, match="failed on Nimiq"):
+        with pytest.raises(TransferFailedError, match="failed on Nimiq"):
             await flow.execute_lock_flow(DESTINATION, 100_000)
 
     async def test_a_lock_whose_header_version_has_no_format_yet_mints_later(self, flow):

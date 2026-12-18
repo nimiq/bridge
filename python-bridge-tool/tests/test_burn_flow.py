@@ -1,6 +1,7 @@
 """The burn and release flows against fake clients, on the A-6 vectors (§ 3.2, § 5.3, § 6.4)."""
 
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 from click.testing import CliRunner
@@ -11,7 +12,13 @@ from bridge_tool.burn_flow import BurnFlow, burn
 from bridge_tool.burn_tree import OracleRing, PathNode, RecordTree
 from bridge_tool.chain_config import POLYGON_AMOY_CHAIN_ID, POLYGON_MAINNET_CHAIN_ID
 from bridge_tool.conversion import LUNA_PER_NIM, MAX_LUNA
-from bridge_tool.errors import BridgeOrchestratorError, EvmClientError, NimiqClientError
+from bridge_tool.errors import (
+    BridgeOrchestratorError,
+    EvmClientError,
+    NimiqClientError,
+    TransactionRefusedError,
+    TransferFailedError,
+)
 from bridge_tool.nimiq_release import OracleState
 from bridge_tool.nimiq_transaction import blake2b_hash
 
@@ -33,6 +40,7 @@ class FakeNimiq:
         self.unwritten_reads = 0  # getEntry answers "not written" this many more times
         self.replayed: list[bytes] | None = None
         self.sent: list[bytes] = []
+        self.refusal: str | None = None
         self.included = True
         self.nimiq_network_id = RELEASE["networkId"]
         self.account_type: str | None = "basic"  # None: the lookup fails
@@ -69,6 +77,8 @@ class FakeNimiq:
         return list(self.ring.written if self.replayed is None else self.replayed)
 
     async def send_release(self, transaction: bytes) -> str:
+        if self.refusal:
+            raise TransactionRefusedError(self.refusal)
         self.sent.append(transaction)
         return RELEASE["hash"].removeprefix("0x")
 
@@ -175,7 +185,7 @@ class TestBurn:
     async def test_a_reverted_burn(self):
         evm = FakeEvm()
         evm.status = 0
-        with pytest.raises(BridgeOrchestratorError, match="reverted"):
+        with pytest.raises(TransferFailedError, match="reverted"):
             await make_flow(evm=evm).execute_burn_flow(TARGET, amount_luna=LUNA_PER_NIM)
 
 
@@ -381,6 +391,15 @@ class TestReleaseChoice:
 
 
 class TestReleaseAgain:
+    async def test_a_refused_release_says_why_and_is_not_waited_for(self):
+        nimiq = FakeNimiq(written(5))
+        nimiq.refusal = "A release to the same target is pending"
+        nimiq.wait_for_transaction = AsyncMock()
+        flow = make_flow(nimiq, FakeEvm(forwarded()), FakeMonitor([relayer_proof()]))
+        with pytest.raises(BridgeOrchestratorError, match="refused the release: A release to the"):
+            await flow.execute_release_flow(tx_hash(0))
+        nimiq.wait_for_transaction.assert_not_awaited()
+
     async def test_a_release_that_did_not_land_is_signed_again_on_a_rerun(self):
         nimiq = FakeNimiq(written(5), head=RELEASE["validityStartHeight"])
         nimiq.included = False
