@@ -19,6 +19,7 @@ The Nimiq side, the bridge and oracle account types, lives in
 | [`evm/vectors-gen/`](evm/vectors-gen/) | The generator of the contracts' golden vectors, built on core-rs ([evm/README.md](evm/README.md)) |
 | [`evm-relayer/`](evm-relayer/) | The relayer, which carries headers to the EVM oracle and record-tree roots to the Nimiq oracle, and `oracle-verifier`, which checks both oracles and the wrapped supply |
 | [`python-bridge-tool/`](python-bridge-tool/) | `bridge-tool`, the CLI that deploys the Nimiq accounts and runs `lock`, `mint`, `burn` and `release` |
+| [`web-app/`](web-app/) | `bridge-web-app`, a web app for the bridge: users connect the Nimiq Hub and an EVM wallet and sign with their own accounts, and its server holds no keys |
 | [`tests/e2e/`](tests/e2e/) | The end-to-end suite: a Nimiq devnet, anvil, the relayer and the CLI, driven from pytest |
 
 ## Tests
@@ -28,6 +29,7 @@ The Nimiq side, the bridge and oracle account types, lives in
 | Contracts | `npm install && npm test` in `evm/blake2b`, `evm/bridge` and `evm/oracle`, on Node 22 or later; the bridge's fuzz and invariant tests with `forge test` in `evm/bridge` ([Foundry](https://getfoundry.sh)) | yes |
 | Relayer and verifier | `cargo test --manifest-path evm-relayer/Cargo.toml` | yes, with clippy and `cargo +nightly fmt --check` |
 | Bridge tool | `pip install -e '.[dev]' && pytest` in `python-bridge-tool`, after compiling the contracts | yes, with ruff and black |
+| Web app | `pip install -e ../python-bridge-tool -e '.[dev]' && pytest` in `web-app`, and its page with `pnpm install && pnpm check && pnpm test` ([README](web-app/README.md)) | yes, with ruff and black, and the built page in Chrome |
 | End to end | `python tests/e2e/run.py build`, then `python tests/e2e/run.py test` | no |
 
 The end-to-end suite needs Docker and a virtualenv at `./venv`; its
