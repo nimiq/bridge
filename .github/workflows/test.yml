@@ -27,6 +27,7 @@ jobs:
       contracts: ${{ steps.decide.outputs.contracts }}
       monitor: ${{ steps.decide.outputs.monitor }}
       python: ${{ steps.decide.outputs.python }}
+      web: ${{ steps.decide.outputs.web }}
       e2e: ${{ steps.decide.outputs.e2e }}
     steps:
       - uses: actions/checkout@v4
@@ -45,6 +46,7 @@ jobs:
           contracts=false
           monitor=false
           python=false
+          web=false
           e2e=false
 
           if [ "$RUN_ALL" = "true" ]; then
@@ -52,6 +54,7 @@ jobs:
             contracts=true
             monitor=true
             python=true
+            web=true
             e2e=true
           else
             # Three-dot diff: changes on the branch since it forked from base,
@@ -77,6 +80,11 @@ jobs:
             fi
             if echo "$changed" | grep -qE '^python-bridge-tool/'; then
               python=true
+              # The web app is built on the tool.
+              web=true
+            fi
+            if echo "$changed" | grep -qE '^web-app/'; then
+              web=true
             fi
             # The pytest job also runs the e2e harness's unit tests.
             if echo "$changed" | grep -qE '^tests/e2e/'; then
@@ -87,6 +95,7 @@ jobs:
               contracts=true
               monitor=true
               python=true
+              web=true
             fi
             # The end-to-end suite runs all of them together; only a change
             # outside them all (docs, say) skips it.
@@ -98,6 +107,7 @@ jobs:
           echo "contracts=$contracts" >> "$GITHUB_OUTPUT"
           echo "monitor=$monitor" >> "$GITHUB_OUTPUT"
           echo "python=$python" >> "$GITHUB_OUTPUT"
+          echo "web=$web" >> "$GITHUB_OUTPUT"
           echo "e2e=$e2e" >> "$GITHUB_OUTPUT"
           {
             echo "### Suites selected"
@@ -107,6 +117,7 @@ jobs:
             echo "| Contracts (evm/bridge, evm/oracle) | $contracts |"
             echo "| Relayer (evm-relayer) | $monitor |"
             echo "| Tooling (python-bridge-tool) | $python |"
+            echo "| Web app (web-app) | $web |"
             echo "| End-to-end happy path (tests/e2e) | $e2e |"
           } >> "$GITHUB_STEP_SUMMARY"
 
@@ -255,6 +266,75 @@ jobs:
         working-directory: tests/e2e
         run: pytest -q -m unit
 
+  web:
+    name: Web app (web-app)
+    needs: changes
+    if: needs.changes.outputs.web == 'true'
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web-app
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+          cache-dependency-path: |
+            python-bridge-tool/pyproject.toml
+            web-app/pyproject.toml
+
+      - name: Install package and test dependencies
+        run: pip install -e ../python-bridge-tool -e '.[dev]'
+
+      # The page is built with Vite+, which needs Node 22.18 or later. pnpm is
+      # the version package.json names, through corepack.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Enable pnpm
+        run: corepack enable
+
+      - name: Install the page's packages
+        run: pnpm install --frozen-lockfile
+
+      # Format, lint and types, in the page's own files and its components.
+      - name: Check the page
+        run: pnpm check
+
+      - name: Test the page
+        run: pnpm test
+
+      # The page is not committed: the server's tests need it built.
+      - name: Build the page
+        run: pnpm build
+
+      - name: Ruff
+        run: ruff check .
+
+      - name: Black
+        run: black --check .
+
+      - name: Run tests
+        env:
+          # Fail rather than skip the tests of the built page if it did not build.
+          BRIDGE_WEB_APP_REQUIRE_PAGE: '1'
+        run: pytest -q
+
+      # The built page in the runner's Chrome: each of its pages and the main
+      # steps of a transfer, on a phone and on a desktop, and then in use. All
+      # states and sizes take too long for here: see tests/preview/README.md.
+      - name: Check the rules of the preview
+        run: node tests/preview/check.ts --self-test
+
+      - name: Look at the page
+        run: >-
+          node tests/preview/check.ts --no-build --jobs 4
+          --sizes 390x844,1280x800
+          --only F1-first,B-lock-new,W1-waiting,B-lock-crossing,B-lock-ready,B-lock-done,B-burn-new,B-burn-crossing,B-burn-ready,B-burn-done,H-amount,failed,TP-menu,T-history,TP-find,T-status,status-node-down,T-config
+
   # The golden vectors prove byte compatibility with consensus, so they must
   # come from the core-rs commit the end-to-end node runs: both generators lock
   # it, and every generated vector names it. Cheap, so it runs on every change.
@@ -336,6 +416,7 @@ jobs:
       - contracts
       - monitor
       - python
+      - web
       - vectors
       - e2e
     runs-on: ubuntu-latest
@@ -347,6 +428,7 @@ jobs:
             contracts=${{ needs.contracts.result }}
             monitor=${{ needs.monitor.result }}
             python=${{ needs.python.result }}
+            web=${{ needs.web.result }}
             vectors=${{ needs.vectors.result }}
             e2e=${{ needs.e2e.result }}
         run: |
