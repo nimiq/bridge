@@ -302,7 +302,14 @@ impl NimiqOracleReport {
     /// at an index in `reviewed`. Every write stays checked, so a finding alarms on every round
     /// until someone reviews it; listing it lets a later finding stand out.
     pub fn is_clean(&self, reviewed: &BTreeSet<u64>) -> bool {
-        self.diverging_slots.is_empty() && self.alarms().all(|v| reviewed.contains(&v.index()))
+        self.findings(reviewed) == 0
+    }
+
+    /// How many things alarm: each diverging slot, and each unexplained root whose index is not in
+    /// `reviewed`.
+    pub fn findings(&self, reviewed: &BTreeSet<u64>) -> usize {
+        let unreviewed = self.alarms().filter(|v| !reviewed.contains(&v.index()));
+        self.diverging_slots.len() + unreviewed.count()
     }
 
     /// The values that could not be explained, for reporting which indices need a human.
@@ -845,6 +852,8 @@ mod tests {
         let report = verify(&oracle_after(&written), &written, &records);
         assert_eq!(alarmed(&report), vec![1, 4]);
         assert!(!report.is_clean(&reviewed));
+        assert_eq!(report.findings(&reviewed), 1);
+        assert_eq!(report.findings(&BTreeSet::new()), 2);
     }
 
     /// Slots the verifier's history does not replay to commit to values it never checked.
@@ -859,6 +868,7 @@ mod tests {
 
         assert_eq!(report.diverging_slots, vec![1]);
         assert!(!clean(&report));
+        assert_eq!(report.findings(&BTreeSet::new()), 1);
         assert!(alarmed(&report).is_empty());
     }
 

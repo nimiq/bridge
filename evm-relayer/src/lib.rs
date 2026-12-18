@@ -2,6 +2,7 @@ use std::{
     borrow::Cow,
     collections::BTreeSet,
     future::Future,
+    net::{IpAddr, SocketAddr},
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
 };
@@ -176,6 +177,11 @@ pub struct OracleVerifierSettings {
     pub burns_from_block: Option<u64>,
     /// Re-run every N seconds instead of exiting after a single round (optional).
     pub watch_interval: Option<u64>,
+    /// Port to serve the metrics of the rounds on, at `GET /metrics` (optional, served only if
+    /// set). Needs `watch_interval`.
+    pub metrics_port: Option<u16>,
+    /// IP address to serve the metrics on (default: "127.0.0.1").
+    pub metrics_bind_address: Option<String>,
     /// Nimiq oracle indices whose finding someone has reviewed. They are reported but no longer
     /// alarm, so a new finding does not hide behind an old one.
     #[serde(default)]
@@ -497,6 +503,9 @@ pub struct OracleVerifierConfig {
     pub burns_from_block: u64,
     /// The pause between rounds, or `None` to run one round and exit.
     pub watch_interval: Option<Duration>,
+    /// Where the metrics are served while it watches, if anywhere
+    /// (`oracle_verifier.metrics_port` and `metrics_bind_address`).
+    pub metrics_address: Option<SocketAddr>,
     /// Nimiq oracle indices whose finding someone has reviewed: reported, but not an alarm
     /// (`oracle_verifier.reviewed_nimiq_oracle_indices`).
     pub reviewed_nimiq_oracle_indices: BTreeSet<u64>,
@@ -627,6 +636,25 @@ pub fn parse_oracle_verifier_config(config: Config) -> Result<OracleVerifierConf
             )
         })?;
 
+    let metrics_address = match verifier.metrics_port {
+        Some(_) if verifier.watch_interval.is_none() => {
+            return Err(anyhow::anyhow!(
+                "oracle_verifier.metrics_port requires oracle_verifier.watch_interval: a single \
+                 run exits before anything could read its metrics"
+            ));
+        }
+        Some(port) => {
+            let bind_address = verifier
+                .metrics_bind_address
+                .as_deref()
+                .unwrap_or("127.0.0.1")
+                .parse::<IpAddr>()
+                .context("oracle_verifier.metrics_bind_address must be an IP address")?;
+            Some(SocketAddr::new(bind_address, port))
+        }
+        None => None,
+    };
+
     Ok(OracleVerifierConfig {
         nimiq_rpc_url,
         evm_rpc_url,
@@ -636,6 +664,7 @@ pub fn parse_oracle_verifier_config(config: Config) -> Result<OracleVerifierConf
         evm_bridge_address,
         burns_from_block,
         watch_interval: verifier.watch_interval.map(Duration::from_secs),
+        metrics_address,
         reviewed_nimiq_oracle_indices: verifier
             .reviewed_nimiq_oracle_indices
             .iter()

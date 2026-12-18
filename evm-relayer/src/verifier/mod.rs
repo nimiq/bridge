@@ -6,9 +6,9 @@
 //! chain data, so an observer with a node on each side can re-derive every attested value and alarm
 //! on any mismatch. This module is that observer's brain.
 //!
-//! Everything here but the EVM log scan is pure: it takes snapshots of on-chain state and
-//! source-chain observations and returns verdicts. The rest of the I/O lives in the
-//! `oracle-verifier` binary, so the logic below is testable without a node.
+//! Everything here but the EVM log scan and the metrics endpoint is pure: it takes snapshots of
+//! on-chain state and source-chain observations and returns verdicts. The rest of the I/O lives in
+//! the `oracle-verifier` binary, so the logic below is testable without a node.
 //!
 //! What it checks:
 //!
@@ -41,10 +41,12 @@ mod configuration;
 mod evm_logs;
 mod evm_oracle;
 mod invariants;
+mod metrics;
 mod nimiq_oracle;
 
 pub use configuration::*;
 pub use evm_logs::*;
 pub use evm_oracle::*;
 pub use invariants::*;
+pub use metrics::*;
 pub use nimiq_oracle::*;

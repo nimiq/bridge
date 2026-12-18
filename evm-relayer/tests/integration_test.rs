@@ -685,6 +685,41 @@ fn test_oracle_verifier_config_reuses_the_relay_settings() {
 }
 
 #[test]
+fn test_oracle_verifier_serves_metrics_only_where_it_is_told_to_and_while_watching() {
+    let metrics_address = |port, bind_address: Option<&str>, watch_interval| {
+        let mut config = valid_test_config();
+        config.nimiq_to_evm.nimiq_bridge_address = Some(Address::from([2u8; 20]));
+        config.nimiq_to_evm.evm_oracle_address =
+            Some("0x0000000000000000000000000000000000000001".to_string());
+        config.oracle_verifier.burns_from_block = Some(1);
+        config.oracle_verifier.watch_interval = watch_interval;
+        config.oracle_verifier.metrics_port = port;
+        config.oracle_verifier.metrics_bind_address = bind_address.map(str::to_string);
+        parse_oracle_verifier_config(config).map(|config| config.metrics_address)
+    };
+
+    assert_eq!(metrics_address(None, None, Some(300)).unwrap(), None);
+    // Unauthenticated, so on this machine only unless told otherwise.
+    assert_eq!(
+        metrics_address(Some(9464), None, Some(300)).unwrap(),
+        Some("127.0.0.1:9464".parse().unwrap())
+    );
+    assert_eq!(
+        metrics_address(Some(9464), Some("::1"), Some(300)).unwrap(),
+        Some("[::1]:9464".parse().unwrap())
+    );
+
+    let error = metrics_address(Some(9464), Some("localhost"), Some(300)).unwrap_err();
+    assert!(
+        error.to_string().contains("metrics_bind_address"),
+        "{error}"
+    );
+    // A single run exits before anything could read them.
+    let error = metrics_address(Some(9464), None, None).unwrap_err();
+    assert!(error.to_string().contains("watch_interval"), "{error}");
+}
+
+#[test]
 fn test_oracle_verifier_config_falls_back_to_the_relay_start_block() {
     let mut config = valid_test_config();
     config.nimiq_to_evm.nimiq_bridge_address = Some(Address::from([2u8; 20]));

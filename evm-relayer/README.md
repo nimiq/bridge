@@ -267,6 +267,87 @@ The EVM->Nimiq worker's progress: `evm_scanned_block` is the last EVM block it h
 }
 ```
 
+## Verifier Metrics
+
+The `oracle-verifier` serves what it found as Prometheus metrics, at `GET /metrics`, with both of these set in `[oracle_verifier]`:
+
+```toml
+watch_interval = 300
+metrics_port = 9464
+```
+
+It has no authentication, and listens on `127.0.0.1` unless `metrics_bind_address` names another IP address. Nothing is reported until the first round finishes, which reads every log since `burns_from_block`.
+
+| Metric | Value |
+|---|---|
+| `oracle_verifier_alarm` | 1 while any check alarms |
+| `oracle_verifier_check_alarm{check="..."}` | 1 if the check alarmed when it last came to a conclusion; absent until it has come to one |
+| `oracle_verifier_check_findings{check="..."}` | How many things it alarmed on then; absent until it has come to a conclusion |
+| `oracle_verifier_round_complete` | 1 if the last round could complete every check |
+| `oracle_verifier_check_complete{check="..."}` | 1 if the last round could complete the check |
+| `oracle_verifier_check_unverified{check="..."}` | How many things the check could not judge in the last round, which does not make it incomplete; absent if the last round did not run it |
+| `oracle_verifier_warnings{kind="..."}` | How many things the last round reported without alarming; absent if it could not look for them |
+| `oracle_verifier_last_round_timestamp_seconds` | When the last round finished |
+| `oracle_verifier_wrapped_supply_luna` | The wNIM in circulation; absent if the last round could not read it |
+| `oracle_verifier_bridge_balance_luna` | The NIM the Nimiq bridge holds, read with it |
+
+An alarm stays up until its check completes without finding anything, so a node that goes away does not clear it, nor lower the number of findings. The log says what a check found, in its `ALARM` lines, and what it could not judge or only warns about.
+
+These are not judged, and count in `oracle_verifier_check_unverified`:
+
+| `check` | What it could not judge |
+|---|---|
+| `EVM oracle headers` | A stored header whose block the Nimiq node has pruned, or does not have yet; every header, if the oracle stores another chain's |
+| `header formats` | The header format of a protocol version this verifier does not know: a newer one needs a newer verifier |
+| `lock liveness` | A lock the Nimiq node cannot prove, whose nonce has minted |
+| `mint backing` | A mint that may pay a lock the Nimiq node cannot prove or did not show |
+
+**A restart forgets every alarm**, and the first round after it raises again only what can still be judged. A fabricated header whose block the node has pruned since cannot: it leaves `oracle_verifier_alarm` at 0 and `oracle_verifier_round_complete` at 1, and only counts as unverified. So after a restart, take a 0 as clean only if the round is complete, nothing is unverified that you cannot explain, and no alarm was up before. Prometheus still has that: `max_over_time(oracle_verifier_alarm[7d])`. A node with a larger `max_epochs_stored` leaves fewer headers unverified.
+
+The kinds of warning:
+
+| `kind` | What it counts |
+|---|---|
+| `missing upcoming lock parser` | Protocol versions about to activate that the bridge has no lock parser for: set one before they do |
+| `nominated owner` | Contracts with an account nominated to take them over, reviewed or not |
+| `shrunk Nimiq oracle root` | Nimiq oracle roots over fewer records than an earlier one, as a second relayer writes |
+| `reviewed Nimiq oracle finding` | Findings silenced by `reviewed_nimiq_oracle_indices` |
+| `used lock nonce` | Locks that can never mint, as another mint took their nonce |
+
+The last three count what is written for good, so they stay up once they are: alert on their growth, if at all.
+
+Alert on an alarm, on a new finding behind an old one, on what needs someone before it becomes an alarm, on rounds that cannot complete or judge everything, and on a verifier that is stuck or gone. A pruning node always leaves old headers unverified, so those are left out here:
+
+```yaml
+groups:
+  - name: oracle-verifier
+    rules:
+      - alert: OracleVerifierAlarm
+        expr: oracle_verifier_alarm == 1
+        labels: { severity: critical }
+      - alert: OracleVerifierNewFinding
+        expr: delta(oracle_verifier_check_findings[30m]) > 0
+        labels: { severity: critical }
+      - alert: OracleVerifierActionNeeded
+        expr: oracle_verifier_warnings{kind=~"missing upcoming lock parser|nominated owner"} > 0
+        labels: { severity: warning }
+      - alert: OracleVerifierIncomplete
+        expr: oracle_verifier_round_complete == 0
+        for: 30m
+        labels: { severity: warning }
+      - alert: OracleVerifierUnverified
+        expr: oracle_verifier_check_unverified{check!="EVM oracle headers"} > 0
+        for: 1h
+        labels: { severity: warning }
+      - alert: OracleVerifierStale
+        expr: time() - oracle_verifier_last_round_timestamp_seconds > 1800
+        labels: { severity: warning }
+      - alert: OracleVerifierMissing
+        expr: absent(oracle_verifier_last_round_timestamp_seconds)
+        for: 30m
+        labels: { severity: warning }
+```
+
 ## How It Works
 
 1. **Event Monitoring**: The tool polls the EVM RPC endpoint for new blocks and filters logs for `Burn` events from the specified bridge contract.

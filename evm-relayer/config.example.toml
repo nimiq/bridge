@@ -144,6 +144,14 @@ enabled = false
 # hold records (docs/bridge-architecture.md, § 6.3).
 # watch_interval = 300
 
+# Serve what the rounds found as Prometheus metrics, at GET /metrics on this port
+# (README.md, "Verifier Metrics"). Needs watch_interval; unset, nothing is served.
+# The endpoint has no authentication, so it listens on this machine only unless
+# metrics_bind_address names another of its IP addresses: one only your Prometheus
+# can reach.
+# metrics_port = 9464
+# metrics_bind_address = "127.0.0.1"
+
 # Nimiq oracle indices whose finding someone has reviewed. Every write is checked
 # on every round, so a finding alarms until it is listed here; listed, it is only
 # reported, and a new finding stands out.

@@ -27,7 +27,8 @@
 //!
 //! It is read-only, holds no keys, and exits non-zero when anything needs a human: 1 when a check
 //! found something, 2 when a check could not complete. It can be driven by cron or a supervisor as
-//! easily as by `oracle_verifier.watch_interval`.
+//! easily as by `oracle_verifier.watch_interval`. Watching, it never exits: it serves what its
+//! rounds found as Prometheus metrics if `oracle_verifier.metrics_port` is set.
 //!
 //! It is configured by the same file as the relay workers, since it watches the same deployment:
 //!
@@ -36,10 +37,11 @@
 //! ```
 
 use std::{
-    collections::{BTreeSet, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap},
     path::PathBuf,
     process::ExitCode,
     sync::Arc,
+    time::{SystemTime, UNIX_EPOCH},
 };
 
 use anyhow::{anyhow, bail, Context, Result};
@@ -55,12 +57,13 @@ use evm_relayer::{
     parse_oracle_verifier_config,
     verifier::{
         check_supply_invariant, is_reviewed, known_versions, lock_parser_gaps, lock_proof_height,
-        nonzero, oracle_owner_changes, oracle_writes, reaches_oracle_creation, verify_evm_ring,
-        verify_header_formats, verify_lock_liveness, verify_mint_backing, verify_nimiq_oracle,
-        verify_stored_hashes, EntryVerdict, EvmDefect, EvmLogScan, EvmLogs, EvmOracleSnapshot,
-        FormatFinding, HeldEntry, LockLeaf, LockVerdict, MintFinding, NimiqBlocks,
-        NimiqOracleSnapshot, NimiqOwnerChange, ObservedLock, ObservedRecord, OracleVersion,
-        ParserGap, PrefixRoots, StoredHeader, SupplyStatus, OLDEST_KNOWN_VERSION,
+        nonzero, oracle_owner_changes, oracle_writes, reaches_oracle_creation, serve_metrics,
+        verify_evm_ring, verify_header_formats, verify_lock_liveness, verify_mint_backing,
+        verify_nimiq_oracle, verify_stored_hashes, Check, CheckResult, EntryVerdict, EvmDefect,
+        EvmLogScan, EvmLogs, EvmOracleSnapshot, FormatFinding, HeldEntry, LockLeaf, LockVerdict,
+        Metrics, MintFinding, NimiqBlocks, NimiqOracleSnapshot, NimiqOwnerChange, ObservedLock,
+        ObservedRecord, OracleVersion, ParserGap, PrefixRoots, StoredHeader, Supply, SupplyStatus,
+        Warning, OLDEST_KNOWN_VERSION,
     },
     OracleVerifierConfig,
 };
@@ -69,6 +72,7 @@ use nimiq_hash::Blake2bHash;
 use nimiq_keys::Address as NimiqAddress;
 use nimiq_rpc_client::Client as NimiqClient;
 use nimiq_transaction::account::htlc_contract::AnyHash;
+use tokio::sync::watch;
 use tracing::{debug, error, info, warn};
 
 /// Requests kept in flight at once when reading one value per index, height or lock.
@@ -104,24 +108,33 @@ struct Caches {
     control: Option<Control>,
 }
 
-/// How a check ended: whether what it evaluated was clean, and the error, if any, that kept it
-/// from evaluating everything.
+/// How a check ended: what it found, and the error, if any, that kept it from evaluating
+/// everything.
+#[derive(Debug, Default)]
 struct Outcome {
-    /// Nothing it evaluated needs a human.
-    clean: bool,
+    /// How many things it found that need a human.
+    findings: u64,
+    /// How many things it evaluated but could not judge.
+    unverified: u64,
+    /// How many warnings it gave, of each kind it looks for.
+    warnings: Vec<(Warning, u64)>,
     /// What kept it from evaluating everything.
     error: Option<anyhow::Error>,
 }
 
-impl From<Result<bool>> for Outcome {
-    fn from(result: Result<bool>) -> Self {
-        match result {
-            Ok(clean) => Self { clean, error: None },
-            Err(error) => Self {
-                clean: true,
-                error: Some(error),
-            },
-        }
+impl Outcome {
+    /// Nothing it evaluated needs a human.
+    fn is_clean(&self) -> bool {
+        self.findings == 0
+    }
+}
+
+impl From<Result<Outcome>> for Outcome {
+    fn from(result: Result<Outcome>) -> Self {
+        result.unwrap_or_else(|error| Self {
+            error: Some(error),
+            ..Self::default()
+        })
     }
 }
 
@@ -132,28 +145,51 @@ struct Round {
     alarm: bool,
     /// A check could not complete.
     failed: bool,
+    /// How each check that ran ended, for the metrics.
+    checks: BTreeMap<Check, CheckResult>,
+    /// How many warnings of each kind were given, where what they are judged by was read, for the
+    /// metrics.
+    warnings: BTreeMap<Warning, u64>,
+    /// The supply, if it could be read, for the metrics.
+    supply: Option<Supply>,
 }
 
 impl Round {
-    /// Records how the check named `check` ended.
-    fn record(&mut self, check: &str, outcome: impl Into<Outcome>) {
+    /// Records how `check` ended.
+    fn record(&mut self, check: Check, outcome: impl Into<Outcome>) {
+        self.record_given(check, true, outcome);
+    }
+
+    /// Records how `check` ended, given whether it was `shown_all` it judges. One that was not may
+    /// have missed what it alarmed on before, so to the metrics it is not complete.
+    fn record_given(&mut self, check: Check, shown_all: bool, outcome: impl Into<Outcome>) {
         let outcome = outcome.into();
-        self.alarm |= !outcome.clean;
+        self.alarm |= !outcome.is_clean();
+        let result = CheckResult {
+            findings: outcome.findings,
+            unverified: outcome.unverified,
+            complete: shown_all && outcome.error.is_none(),
+        };
+        self.checks.insert(check, result);
+        self.warnings.extend(outcome.warnings);
         if let Some(error) = outcome.error {
-            error!(
-                check,
-                error = format!("{error:#}"),
-                "A check could not complete"
-            );
-            self.failed = true;
+            self.fail(check.name(), &error);
         }
+    }
+
+    /// Records the error that kept the check or the read named `step` from completing.
+    fn fail(&mut self, step: &str, error: &anyhow::Error) {
+        error!(
+            check = step,
+            error = format!("{error:#}"),
+            "A check could not complete"
+        );
+        self.failed = true;
     }
 
     /// Records the error the step named `step` failed on, and gives back what it read.
     fn read<T>(&mut self, step: &str, result: Result<T>) -> Option<T> {
-        result
-            .map_err(|error| self.record(step, Err::<bool, _>(error)))
-            .ok()
+        result.map_err(|error| self.fail(step, &error)).ok()
     }
 
     /// The process's exit code: 1 when a check found something, otherwise 2 when one could not
@@ -813,7 +849,7 @@ fn check_nimiq_oracle(
     records: &[ObservedRecord],
     roots: &mut PrefixRoots,
     reviewed: &BTreeSet<u64>,
-) -> Result<bool> {
+) -> Result<Outcome> {
     info!(
         observed_records = records.len(),
         oracle_writes = snapshot.write_count(),
@@ -832,9 +868,11 @@ fn check_nimiq_oracle(
              values this observer never checked"
         );
     }
+    let (mut shrunk, mut reviewed_findings) = (0, 0);
     for verdict in &report.verdicts {
         if verdict.is_alarm() && reviewed.contains(&verdict.index()) {
             warn!(?verdict, "Reviewed Nimiq oracle finding, not alarming");
+            reviewed_findings += 1;
             continue;
         }
         match verdict {
@@ -846,14 +884,17 @@ fn check_nimiq_oracle(
                 index,
                 records_covered,
                 earlier,
-            } => warn!(
-                index,
-                records_covered,
-                earlier,
-                "This root covers fewer records than an earlier one: a second relayer with the \
-                 same key wrote it, or a relayer lost records. Every record it covers is real, so \
-                 it is no alarm, but a deployment runs one relayer."
-            ),
+            } => {
+                warn!(
+                    index,
+                    records_covered,
+                    earlier,
+                    "This root covers fewer records than an earlier one: a second relayer with the \
+                     same key wrote it, or a relayer lost records. Every record it covers is real, \
+                     so it is no alarm, but a deployment runs one relayer."
+                );
+                shrunk += 1;
+            }
             EntryVerdict::Unexplained { index } => error!(
                 index,
                 "ALARM: no run of whole blocks of the observed records reproduces this attested \
@@ -862,19 +903,26 @@ fn check_nimiq_oracle(
             ),
         }
     }
-    Ok(report.is_clean(reviewed))
+    Ok(Outcome {
+        findings: report.findings(reviewed) as u64,
+        warnings: vec![
+            (Warning::ShrunkRoot, shrunk),
+            (Warning::ReviewedFinding, reviewed_findings),
+        ],
+        ..Outcome::default()
+    })
 }
 
-/// Invariant I1: the wrapped supply is backed by the NIM the bridge holds.
+/// Reads both sides of invariant I1: the wrapped supply and the NIM the bridge holds.
 ///
 /// The supply is read at the EVM tip, and the bridge's balance right after, once the Nimiq node is
 /// current with that block. A node behind it would miss locks already minted against it, and a
 /// supply read at an older block would still count burns released since.
-async fn check_supply(
+async fn read_supply(
     provider: &Arc<Provider<Http>>,
     nimiq: &NimiqClient,
     config: &OracleVerifierConfig,
-) -> Result<bool> {
+) -> Result<Supply> {
     let at = evm_block(provider, BlockNumber::Latest).await?;
     let total_supply = EvmBridgeContract::new(config.evm_bridge_address, Arc::clone(provider))
         .total_supply()
@@ -883,12 +931,21 @@ async fn check_supply(
         .await
         .context("failed to read wNIM totalSupply")?;
     current_head(nimiq, &at).await?;
-    let bridge_balance =
+    let bridge_balance_luna =
         nimiq_rpc::account_balance_luna(nimiq, &config.nimiq_bridge_address).await?;
 
-    let supply_luna = u128::try_from(total_supply)
+    let wrapped_luna = u128::try_from(total_supply)
         .map_err(|_| anyhow!("wNIM totalSupply exceeds u128; that is itself an alarm"))?;
-    match check_supply_invariant(supply_luna, bridge_balance) {
+    Ok(Supply {
+        wrapped_luna,
+        bridge_balance_luna,
+    })
+}
+
+/// Invariant I1: the wrapped supply is backed by the NIM the bridge holds.
+fn check_supply(supply: Supply) -> Outcome {
+    let bridge_balance = supply.bridge_balance_luna;
+    let findings = match check_supply_invariant(supply.wrapped_luna, bridge_balance) {
         SupplyStatus::Backed {
             supply_luna,
             headroom_luna,
@@ -897,15 +954,19 @@ async fn check_supply(
                 supply_luna,
                 bridge_balance, headroom_luna, "Wrapped supply is fully backed (I1 holds)"
             );
-            Ok(true)
+            0
         }
         status => {
             error!(
                 ?status,
                 bridge_balance, "ALARM: wrapped-supply invariant I1 violated"
             );
-            Ok(false)
+            1
         }
+    };
+    Outcome {
+        findings,
+        ..Outcome::default()
     }
 }
 
@@ -915,15 +976,15 @@ fn check_bridge_wiring(
     config: &OracleVerifierConfig,
     wiring: &Wiring,
     node_network_id: Option<u8>,
-) -> bool {
-    let mut clean = true;
+) -> Outcome {
+    let mut findings = 0;
     if wiring.bridge.oracle != config.evm_oracle_address {
         error!(
             bridge_oracle = %wiring.bridge.oracle,
             verified_oracle = %config.evm_oracle_address,
             "ALARM: the bridge mints against an oracle other than the one verified here"
         );
-        clean = false;
+        findings += 1;
     }
     if wiring.bridge.nimiq_bridge != config.nimiq_bridge_address {
         error!(
@@ -931,7 +992,7 @@ fn check_bridge_wiring(
             verified_nimiq_bridge = %config.nimiq_bridge_address,
             "ALARM: the bridge mints the locks of a Nimiq bridge other than the one verified here"
         );
-        clean = false;
+        findings += 1;
     }
     if let Some(node_network_id) = node_network_id {
         if wiring.bridge.nimiq_network_id != node_network_id {
@@ -940,7 +1001,7 @@ fn check_bridge_wiring(
                 node_network_id,
                 "ALARM: the bridge mints the locks of a Nimiq network other than the node's"
             );
-            clean = false;
+            findings += 1;
         }
     }
     if wiring.decimals != NIM_DECIMALS {
@@ -949,13 +1010,16 @@ fn check_bridge_wiring(
             "ALARM: the bridge's wNIM does not have NIM's {NIM_DECIMALS} decimals, so the Nimiq \
              bridge misreads every burn's amount"
         );
-        clean = false;
+        findings += 1;
     }
-    clean
+    Outcome {
+        findings,
+        ..Outcome::default()
+    }
 }
 
 /// The oracle's slots are its `Submitted` logs folded by the ring rule. Needs only the EVM chain.
-fn check_ring(state: &OracleState, logs: &EvmLogs) -> bool {
+fn check_ring(state: &OracleState, logs: &EvmLogs) -> Outcome {
     let defects = verify_evm_ring(&state.snapshot, &logs.headers);
     for defect in &defects {
         error!(
@@ -964,7 +1028,10 @@ fn check_ring(state: &OracleState, logs: &EvmLogs) -> bool {
              oracle_verifier.burns_from_block), or the contract is not an EvmOracle"
         );
     }
-    defects.is_empty()
+    Outcome {
+        findings: defects.len() as u64,
+        ..Outcome::default()
+    }
 }
 
 /// The oracle stores headers of the Nimiq node's chain, and every header it stores is a Nimiq
@@ -978,18 +1045,40 @@ async fn check_stored_hashes(
 ) -> Outcome {
     let geometry = match chain_of(nimiq, state).await {
         Ok(Some(geometry)) => geometry,
-        Ok(None) => return Ok(false).into(),
+        // No header it stores is compared then.
+        Ok(None) => {
+            return Outcome {
+                findings: 1,
+                unverified: state.snapshot.next_index,
+                ..Outcome::default()
+            }
+        }
         Err(error) => return Err(error).into(),
     };
     let newest = geometry.macro_at_or_before(head);
     let lookup = fetch_block_hashes(nimiq, &geometry, &logs.headers, newest, blocks).await;
-    let report = verify_stored_hashes(
-        &state.snapshot,
-        &logs.headers,
-        blocks,
-        newest,
-        geometry.blocks_per_batch,
-    );
+    Outcome {
+        error: lookup.err(),
+        ..compare_stored_hashes(
+            &state.snapshot,
+            &logs.headers,
+            blocks,
+            newest,
+            geometry.blocks_per_batch,
+        )
+    }
+}
+
+/// Every header the oracle stores, up to the Nimiq node's `newest` macro block, is the Nimiq block
+/// in `blocks` at its height. One whose block the node no longer holds is not judged.
+fn compare_stored_hashes(
+    snapshot: &EvmOracleSnapshot,
+    headers: &[StoredHeader],
+    blocks: &NimiqBlocks,
+    newest: u32,
+    blocks_per_batch: u32,
+) -> Outcome {
+    let report = verify_stored_hashes(snapshot, headers, blocks, newest, blocks_per_batch);
     for defect in &report.defects {
         match defect {
             EvmDefect::AheadOfChain { .. } => error!(
@@ -1005,7 +1094,7 @@ async fn check_stored_hashes(
         }
     }
     info!(
-        stored_headers = state.snapshot.next_index,
+        stored_headers = snapshot.next_index,
         checked = report.hashes_checked,
         unchecked = report.hashes_unchecked,
         "Compared the EVM oracle's stored headers with the Nimiq chain"
@@ -1018,8 +1107,9 @@ async fn check_stored_hashes(
         );
     }
     Outcome {
-        clean: report.is_clean(),
-        error: lookup.err(),
+        findings: report.defects.len() as u64,
+        unverified: report.hashes_unchecked as u64,
+        ..Outcome::default()
     }
 }
 
@@ -1046,8 +1136,8 @@ async fn chain_of(nimiq: &NimiqClient, state: &OracleState) -> Result<Option<Cha
 }
 
 /// Every protocol version the oracle knows has a lock parser.
-fn check_lock_parsers(versions: &[OracleVersion]) -> bool {
-    let mut clean = true;
+fn check_lock_parsers(versions: &[OracleVersion]) -> Outcome {
+    let (mut findings, mut upcoming) = (0, 0);
     for gap in lock_parser_gaps(versions) {
         match gap {
             ParserGap::Active { version } => {
@@ -1056,21 +1146,28 @@ fn check_lock_parsers(versions: &[OracleVersion]) -> bool {
                     "ALARM: the EVM oracle accepts headers of a protocol version the bridge has no \
                      lock parser for: its locks cannot mint until one is set"
                 );
-                clean = false;
+                findings += 1;
             }
-            ParserGap::Upcoming { version } => warn!(
-                version,
-                "The EVM oracle has the header format of a version that has not activated yet, \
-                 but the bridge has no lock parser for it: set one before it activates"
-            ),
+            ParserGap::Upcoming { version } => {
+                warn!(
+                    version,
+                    "The EVM oracle has the header format of a version that has not activated yet, \
+                     but the bridge has no lock parser for it: set one before it activates"
+                );
+                upcoming += 1;
+            }
         }
     }
-    clean
+    Outcome {
+        findings,
+        warnings: vec![(Warning::UpcomingLockParser, upcoming)],
+        ..Outcome::default()
+    }
 }
 
 /// Every header format the oracle has, of a version this verifier knows, is core-rs's layout of
 /// that version. The format of any other version is reported, not checked.
-fn check_header_formats(versions: &[OracleVersion]) -> bool {
+fn check_header_formats(versions: &[OracleVersion]) -> Outcome {
     let findings = verify_header_formats(versions);
     for finding in &findings {
         match finding {
@@ -1099,12 +1196,18 @@ fn check_header_formats(versions: &[OracleVersion]) -> bool {
             ),
         }
     }
-    findings.iter().all(|finding| !finding.is_alarm())
+    let wrong = findings.iter().filter(|finding| finding.is_alarm()).count();
+    Outcome {
+        findings: wrong as u64,
+        unverified: (findings.len() - wrong) as u64,
+        ..Outcome::default()
+    }
 }
 
 /// Reports who controls the deployment, and what changed since the round before. What alarms is
 /// the change's log, whenever it happened: a change undone between two rounds shows only there.
-fn report_control(previous: &mut Option<Control>, current: Control) {
+/// Gives how many contracts have an account nominated to take them over.
+fn report_control(previous: &mut Option<Control>, current: Control) -> u64 {
     match previous {
         None => info!(control = ?current, "Read who controls the deployment"),
         Some(previous) if *previous != current => warn!(
@@ -1114,6 +1217,7 @@ fn report_control(previous: &mut Option<Control>, current: Control) {
         ),
         Some(_) => {}
     }
+    let mut nominated = 0;
     for (contract, owners) in [("bridge", current.bridge), ("EVM oracle", current.oracle)] {
         if let Some(nominee) = owners.nominee {
             warn!(
@@ -1121,9 +1225,11 @@ fn report_control(previous: &mut Option<Control>, current: Control) {
                 %nominee,
                 "The owner has nominated an account that can take over the contract at any time"
             );
+            nominated += 1;
         }
     }
     *previous = Some(current);
+    nominated
 }
 
 /// Whether the block `reviewed`, which `setting` names, is no later than `read`: the newest block
@@ -1155,7 +1261,7 @@ where
 /// the pinned block, has been reviewed: each one after the block `reviewed` alarms, and so does a
 /// `reviewed` past the pinned block or past `final_block`, the block the EVM node tags finalized.
 /// The pinned block may lie above the finalized one, where a block can still be replaced.
-fn check_evm_configuration(logs: &EvmLogs, reviewed: Option<u64>, final_block: u64) -> bool {
+fn check_evm_configuration(logs: &EvmLogs, reviewed: Option<u64>, final_block: u64) -> Outcome {
     let read_through = reviewed_block_is_read(
         "oracle_verifier.reviewed_evm_configuration_block",
         reviewed,
@@ -1184,7 +1290,10 @@ fn check_evm_configuration(logs: &EvmLogs, reviewed: Option<u64>, final_block: u
         reviewed_through = ?reviewed,
         "Compared the configuration changes of the bridge and the EVM oracle with those reviewed"
     );
-    read_through && unreviewed == 0
+    Outcome {
+        findings: unreviewed + u64::from(!read_through),
+        ..Outcome::default()
+    }
 }
 
 /// Every change of the Nimiq oracle's owner has been reviewed: each one after the block `reviewed`
@@ -1243,10 +1352,11 @@ fn check_nimiq_oracle_owner(
         "Compared the Nimiq oracle's owner changes with those reviewed"
     );
     Outcome {
-        clean: read_through && unreviewed == 0,
+        findings: unreviewed + u64::from(!read_through),
         error: errors
             .into_iter()
             .reduce(|first, next| anyhow!("{first:#}; {next:#}")),
+        ..Outcome::default()
     }
 }
 
@@ -1265,7 +1375,7 @@ fn check_lock_liveness(
         &logs.minted_nonces,
         state.snapshot.anchor_height,
     );
-    let (mut pending, mut nonce_used) = (0, 0);
+    let (mut pending, mut nonce_used, mut unverified) = (0, 0, 0);
     for verdict in &verdicts {
         match verdict {
             LockVerdict::Stranded {
@@ -1302,7 +1412,8 @@ fn check_lock_liveness(
                     %tx_hash,
                     "Could not tell whether a lock minted: the node cannot prove it, and its \
                      destination has minted its nonce"
-                )
+                );
+                unverified += 1;
             }
             LockVerdict::Minted { .. } => {}
         }
@@ -1315,7 +1426,9 @@ fn check_lock_liveness(
         "Looked up every bridge lock's mint by its leaf"
     );
     Outcome {
-        clean: verdicts.iter().all(|verdict| !verdict.is_alarm()),
+        findings: verdicts.iter().filter(|verdict| verdict.is_alarm()).count() as u64,
+        unverified,
+        warnings: vec![(Warning::UsedNonce, nonce_used)],
         error: failure,
     }
 }
@@ -1323,7 +1436,7 @@ fn check_lock_liveness(
 /// Invariant I1, mint by mint: every `Minted` log pays the lock whose leaf it names, its value, to
 /// the destination and with the nonce the lock names, and no lock twice. `complete` says whether
 /// `locks` holds every lock on the bridge.
-fn check_mint_backing(locks: &[ObservedLock], complete: bool, logs: &EvmLogs) -> bool {
+fn check_mint_backing(locks: &[ObservedLock], complete: bool, logs: &EvmLogs) -> Outcome {
     let findings = verify_mint_backing(locks, &logs.mints, complete);
     for finding in &findings {
         match finding {
@@ -1352,7 +1465,11 @@ fn check_mint_backing(locks: &[ObservedLock], complete: bool, logs: &EvmLogs) ->
         complete,
         "Paired the bridge's mints with the locks their leaves name"
     );
-    unverifiable == findings.len()
+    Outcome {
+        findings: (findings.len() - unverifiable) as u64,
+        unverified: unverifiable as u64,
+        ..Outcome::default()
+    }
 }
 
 // =================================================================================================
@@ -1421,32 +1538,30 @@ async fn verify_once(
     let evm_final = pinned.map(|(_, _, final_block)| final_block);
     let pinned = pinned.map(|(pinned, _, _)| pinned);
     if let Some(wiring) = &wiring {
-        round.record(
-            "bridge wiring",
-            Ok(check_bridge_wiring(config, wiring, node_network_id)),
+        round.record_given(
+            Check::BridgeWiring,
+            node_network_id.is_some(),
+            check_bridge_wiring(config, wiring, node_network_id),
         );
-        round.record("lock parsers", Ok(check_lock_parsers(&wiring.versions)));
-        round.record("header formats", Ok(check_header_formats(&wiring.versions)));
+        round.record(Check::LockParsers, check_lock_parsers(&wiring.versions));
+        round.record(Check::HeaderFormats, check_header_formats(&wiring.versions));
         if let Some(owners) = owners {
-            report_control(&mut caches.control, wiring.control(owners));
+            let nominated = report_control(&mut caches.control, wiring.control(owners));
+            round.warnings.insert(Warning::NominatedOwner, nominated);
         }
     }
     if let (Some(logs), Some(final_block)) = (&logs, evm_final) {
         round.record(
-            "EVM configuration",
-            Ok(check_evm_configuration(
-                logs,
-                config.reviewed_evm_configuration_block,
-                final_block,
-            )),
+            Check::EvmConfiguration,
+            check_evm_configuration(logs, config.reviewed_evm_configuration_block, final_block),
         );
     }
     if let (Some(state), Some(logs)) = (&state, &logs) {
-        round.record("EVM oracle logs", Ok(check_ring(state, logs)));
+        round.record(Check::EvmOracleLogs, check_ring(state, logs));
     }
     if let (Some(oracle), Some(final_block)) = (&nimiq_oracle, nimiq_final) {
         round.record(
-            "Nimiq oracle owner",
+            Check::NimiqOracleOwner,
             check_nimiq_oracle_owner(
                 &oracle.owner_changes,
                 oracle.reaches_creation,
@@ -1457,7 +1572,7 @@ async fn verify_once(
     }
     if let (Some(oracle), Some(logs)) = (&nimiq_oracle, &logs) {
         round.record(
-            "Nimiq oracle",
+            Check::NimiqOracle,
             check_nimiq_oracle(
                 &oracle.snapshot,
                 &oracle.written,
@@ -1471,17 +1586,16 @@ async fn verify_once(
     let Some(mut nimiq) = nimiq else {
         return round;
     };
-    round.record(
-        "wrapped supply",
-        check_supply(provider, &nimiq, config).await,
-    );
+    let supply = read_supply(provider, &nimiq, config).await;
+    round.supply = supply.as_ref().ok().copied();
+    round.record(Check::WrappedSupply, supply.map(check_supply));
     let head = match &pinned {
         Some(pinned) => round.read("Nimiq node", current_head(&nimiq, pinned).await),
         None => None,
     };
     if let (Some(head), Some(state), Some(logs)) = (head, &state, &logs) {
         round.record(
-            "EVM oracle headers",
+            Check::EvmOracleHeaders,
             check_stored_hashes(&nimiq, state, logs, head, &mut caches.blocks).await,
         );
     }
@@ -1499,16 +1613,18 @@ async fn verify_once(
                 // hold a lock that has minted.
                 let complete =
                     observed.failure.is_none() && observed.reaches_creation && head.is_some();
-                round.record(
-                    "lock liveness",
+                round.record_given(
+                    Check::LockLiveness,
+                    complete,
                     check_lock_liveness(&observed.locks, observed.failure, state, logs),
                 );
-                round.record(
-                    "mint backing",
-                    Ok(check_mint_backing(&observed.locks, complete, logs)),
+                round.record_given(
+                    Check::MintBacking,
+                    complete,
+                    check_mint_backing(&observed.locks, complete, logs),
                 );
             }
-            Err(error) => round.record("locks", Err::<bool, _>(error)),
+            Err(error) => round.fail("locks", &error),
         }
     }
 
@@ -1534,9 +1650,26 @@ async fn main() -> ExitCode {
         }
     };
 
+    let mut metrics = Metrics::default();
+    let (rendered, serving) = watch::channel(metrics.render());
+    if let Some(address) = config.metrics_address {
+        if let Err(error) = serve_metrics(address, serving) {
+            eprintln!("{error:#}");
+            return ExitCode::from(2);
+        }
+    }
+
     let mut caches = Caches::default();
     loop {
         let round = verify_once(&provider, &config, &mut caches).await;
+        metrics.record_round(
+            &round.checks,
+            &round.warnings,
+            round.failed,
+            round.supply,
+            unix_now(),
+        );
+        rendered.send_replace(metrics.render());
         match round.exit_code() {
             1 => error!("Verification found something that needs a human"),
             2 => error!("Verification could not complete every check"),
@@ -1548,6 +1681,13 @@ async fn main() -> ExitCode {
             None => return ExitCode::from(round.exit_code()),
         }
     }
+}
+
+/// The time, in seconds since the Unix epoch.
+fn unix_now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_secs())
 }
 
 /// Loads the shared config file named on the command line and initializes logging from it.
@@ -1585,7 +1725,7 @@ fn init_logging(log_level: Option<&str>) {
 
 #[cfg(test)]
 mod tests {
-    use evm_relayer::verifier::{Change, EvmChange};
+    use evm_relayer::verifier::{replay_ring, Change, EvmChange, ObservedMint};
 
     use super::*;
 
@@ -1632,6 +1772,7 @@ mod tests {
             evm_bridge_address: Address::repeat_byte(0x04),
             burns_from_block: 0,
             watch_interval: None,
+            metrics_address: None,
             reviewed_nimiq_oracle_indices: BTreeSet::new(),
             reviewed_evm_configuration_block: None,
             reviewed_nimiq_configuration_block: None,
@@ -1646,9 +1787,9 @@ mod tests {
             decimals: 5,
             versions: Vec::new(),
         };
-        assert!(check_bridge_wiring(&config, &wired(), Some(5)));
+        assert!(check_bridge_wiring(&config, &wired(), Some(5)).is_clean());
         // Without the node's network, only the EVM-side wiring is checked.
-        assert!(check_bridge_wiring(&config, &wired(), None));
+        assert!(check_bridge_wiring(&config, &wired(), None).is_clean());
 
         let other_oracle = Wiring {
             bridge: BridgeWiring {
@@ -1669,9 +1810,9 @@ mod tests {
             ..wired()
         };
         for wiring in [other_oracle, other_bridge, other_unit] {
-            assert!(!check_bridge_wiring(&config, &wiring, Some(5)));
+            assert!(!check_bridge_wiring(&config, &wiring, Some(5)).is_clean());
         }
-        assert!(!check_bridge_wiring(&config, &wired(), Some(6)));
+        assert!(!check_bridge_wiring(&config, &wired(), Some(6)).is_clean());
     }
 
     /// X-08: every configuration change alarms until someone has reviewed every change up to its
@@ -1692,20 +1833,20 @@ mod tests {
             ..EvmLogs::default()
         };
         let changes = logs(vec![repoint(100), repoint(250)]);
-        assert!(!check_evm_configuration(&changes, None, 300));
-        assert!(!check_evm_configuration(&changes, Some(249), 300));
-        assert!(check_evm_configuration(&changes, Some(250), 300));
-        assert!(check_evm_configuration(&changes, Some(300), 300));
-        assert!(check_evm_configuration(&logs(vec![]), None, 300));
+        assert!(!check_evm_configuration(&changes, None, 300).is_clean());
+        assert!(!check_evm_configuration(&changes, Some(249), 300).is_clean());
+        assert!(check_evm_configuration(&changes, Some(250), 300).is_clean());
+        assert!(check_evm_configuration(&changes, Some(300), 300).is_clean());
+        assert!(check_evm_configuration(&logs(vec![]), None, 300).is_clean());
         // A reviewed block past the pinned block alarms, changes or not, however close to the
         // tip: a change after the pinned block is not read yet.
-        assert!(!check_evm_configuration(&changes, Some(301), 300));
-        assert!(!check_evm_configuration(&logs(vec![]), Some(3_000), 300));
+        assert!(!check_evm_configuration(&changes, Some(301), 300).is_clean());
+        assert!(!check_evm_configuration(&logs(vec![]), Some(3_000), 300).is_clean());
         // Pinned above the finalized block 280, the blocks after it are read but can still be
         // replaced, so a reviewed block among them alarms too.
-        assert!(check_evm_configuration(&changes, Some(280), 280));
-        assert!(!check_evm_configuration(&changes, Some(281), 280));
-        assert!(!check_evm_configuration(&logs(vec![]), Some(300), 280));
+        assert!(check_evm_configuration(&changes, Some(280), 280).is_clean());
+        assert!(!check_evm_configuration(&changes, Some(281), 280).is_clean());
+        assert!(!check_evm_configuration(&logs(vec![]), Some(300), 280).is_clean());
     }
 
     #[test]
@@ -1719,7 +1860,7 @@ mod tests {
             let outcome =
                 check_nimiq_oracle_owner(changes, reaches_creation, reviewed, final_block);
             (
-                outcome.clean,
+                outcome.is_clean(),
                 outcome.error.map(|error| format!("{error:#}")),
             )
         };
@@ -1779,7 +1920,14 @@ mod tests {
 
     #[test]
     fn an_alarm_outranks_a_check_that_could_not_complete() {
-        let round = |alarm, failed| Round { alarm, failed }.exit_code();
+        let round = |alarm, failed| {
+            Round {
+                alarm,
+                failed,
+                ..Round::default()
+            }
+            .exit_code()
+        };
         assert_eq!(round(false, false), 0);
         assert_eq!(round(true, false), 1);
         assert_eq!(round(false, true), 2);
@@ -1787,18 +1935,278 @@ mod tests {
 
         // An error is no alarm.
         let mut round = Round::default();
-        round.record("Nimiq connection", Err::<bool, _>(anyhow!("refused")));
+        round.fail("Nimiq connection", &anyhow!("refused"));
         assert_eq!(round.exit_code(), 2);
 
         // An alarm survives the error that cut its check short.
         round.record(
-            "EVM oracle headers",
+            Check::EvmOracleHeaders,
             Outcome {
-                clean: false,
+                findings: 1,
                 error: Some(anyhow!("a lookup timed out")),
+                ..Outcome::default()
             },
         );
         assert_eq!(round.exit_code(), 1);
+    }
+
+    /// A check shown only part of what it judges may have missed what it alarmed on before. That
+    /// is no error, so it does not fail the round, but the metrics must not take it as clean.
+    #[test]
+    fn a_check_not_shown_everything_is_not_complete() {
+        let mut round = Round::default();
+        round.record(Check::LockParsers, Outcome::default());
+        round.record_given(Check::MintBacking, false, Outcome::default());
+        round.record_given(
+            Check::BridgeWiring,
+            false,
+            Outcome {
+                findings: 1,
+                ..Outcome::default()
+            },
+        );
+        round.record(Check::WrappedSupply, Err(anyhow!("refused")));
+
+        let result = |check| {
+            let result: CheckResult = round.checks[&check];
+            (result.findings > 0, result.complete)
+        };
+        assert_eq!(result(Check::LockParsers), (false, true));
+        assert_eq!(result(Check::MintBacking), (false, false));
+        assert_eq!(result(Check::BridgeWiring), (true, false));
+        assert_eq!(result(Check::WrappedSupply), (false, false));
+    }
+
+    /// What the metrics show of `outcome`: its findings, what it could not judge, its warnings.
+    fn counts(outcome: Outcome) -> (u64, u64, Vec<(Warning, u64)>) {
+        assert!(outcome.error.is_none());
+        (outcome.findings, outcome.unverified, outcome.warnings)
+    }
+
+    fn lock(block_number: u32, nonce: u64, leaf: LockLeaf) -> ObservedLock {
+        ObservedLock {
+            tx_hash: format!("{block_number:064x}"),
+            block_number,
+            nonce,
+            destination: [0x0D; 20],
+            value_luna: 100,
+            leaf,
+        }
+    }
+
+    /// A header whose block the node has pruned is not compared, whatever it is, so it must count
+    /// as unverified: a verifier restarted after the pruning no longer finds it fabricated.
+    #[test]
+    fn a_pruned_header_counts_as_unverified_and_each_fabricated_one_as_a_finding() {
+        let header = |index: u64| StoredHeader {
+            index,
+            height: 10 * (index as u32 + 1),
+            block_hash: Blake2bHash::from([index as u8; 32]),
+            new_entry: Blake2bHash::default(),
+        };
+        let headers: Vec<_> = (0..4).map(header).collect();
+        let snapshot = EvmOracleSnapshot {
+            anchor_height: 0,
+            header_interval: 10,
+            next_index: 4,
+            window_size: 4,
+            held: vec![],
+        };
+        let other = Some(Blake2bHash::from([0xEE; 32]));
+        let mut blocks = NimiqBlocks::from([
+            (10, other.clone()),
+            (20, other),
+            (30, None),
+            (40, Some(headers[3].block_hash.clone())),
+        ]);
+        let compare =
+            |blocks: &_| counts(compare_stored_hashes(&snapshot, &headers, blocks, 40, 10));
+        assert_eq!(compare(&blocks), (2, 1, vec![]));
+
+        blocks.insert(10, None);
+        blocks.insert(20, None);
+        assert_eq!(compare(&blocks), (0, 3, vec![]));
+    }
+
+    #[test]
+    fn a_version_counts_by_what_the_verifier_knows_of_it_and_the_bridge_can_read() {
+        let version = |version, active, lock_parser| OracleVersion {
+            version,
+            active,
+            format: HeaderFormat {
+                header_length: 1,
+                block_number: 1,
+                timestamp: 1,
+                parent_election_hash: 1,
+                state_root: 1,
+                history_root: 1,
+            },
+            lock_parser,
+        };
+        let versions = [
+            version(OLDEST_KNOWN_VERSION, true, None),
+            version(u16::MAX - 1, true, Some(Address::repeat_byte(0x01))),
+            version(u16::MAX, false, None),
+        ];
+        // The known version's format is wrong; the others' are not checked.
+        assert_eq!(counts(check_header_formats(&versions)), (1, 2, vec![]));
+        assert_eq!(
+            counts(check_lock_parsers(&versions)),
+            (1, 0, vec![(Warning::UpcomingLockParser, 1)])
+        );
+    }
+
+    /// A reviewed finding and a root over fewer records than an earlier one are warnings; a second
+    /// forged root counts next to the first.
+    #[test]
+    fn each_unexplained_root_is_a_finding_until_it_is_reviewed() {
+        let records: Vec<_> = (0..3)
+            .map(|block| ObservedRecord::new(block, 0, vec![block as u8; 32]))
+            .collect();
+        let mut roots = PrefixRoots::default();
+        roots.update(&records);
+        let honest: Vec<_> = roots
+            .roots()
+            .iter()
+            .map(|(_, root)| AnyHash::from(root.clone()))
+            .collect();
+        let forged = |byte| AnyHash::from(Blake2bHash::from([byte; 32]));
+        // The root over three records, then one over two, between two forged ones.
+        let written = [
+            forged(0xF1),
+            honest[2].clone(),
+            honest[1].clone(),
+            forged(0xF2),
+        ];
+        let snapshot = NimiqOracleSnapshot {
+            hash_count: 8,
+            hashes: replay_ring(8, &written),
+            latest_index: Some(3),
+        };
+        let mut check = |reviewed: &[u64]| {
+            let reviewed = reviewed.iter().copied().collect();
+            counts(
+                check_nimiq_oracle(&snapshot, &written, &records, &mut roots, &reviewed).unwrap(),
+            )
+        };
+        let warnings = |reviewed| {
+            vec![
+                (Warning::ShrunkRoot, 1),
+                (Warning::ReviewedFinding, reviewed),
+            ]
+        };
+        assert_eq!(check(&[]), (2, 0, warnings(0)));
+        assert_eq!(check(&[0]), (1, 0, warnings(1)));
+        assert_eq!(check(&[0, 3]), (0, 0, warnings(2)));
+    }
+
+    #[test]
+    fn locks_and_mints_the_node_cannot_prove_count_as_unverified() {
+        let state = OracleState {
+            snapshot: EvmOracleSnapshot {
+                anchor_height: 10,
+                header_interval: 10,
+                next_index: 0,
+                window_size: 4,
+                held: vec![],
+            },
+            chain: OracleChain {
+                network_id: 5,
+                blocks_per_epoch: 40,
+                header_interval: 10,
+            },
+        };
+        let leaf = |byte| Blake2bHash::from([byte; 32]);
+        let mint = |byte, nonce| ObservedMint {
+            leaf: leaf(byte),
+            destination: [0x0D; 20],
+            nonce,
+            amount_luna: U256::from(100),
+        };
+        let logs = EvmLogs {
+            mints: vec![mint(0xA1, 1), mint(0xA2, 2), mint(0xA3, 9)],
+            minted: [leaf(0xA1), leaf(0xA2), leaf(0xA3)].into(),
+            minted_nonces: HashMap::from([([0x0D; 20], 2)]),
+            ..EvmLogs::default()
+        };
+        let locks = [
+            // Minted.
+            lock(20, 1, LockLeaf::Known(leaf(0xA1))),
+            // Not provable, and its nonce has minted: the lock and the mint may be each other's.
+            lock(21, 2, LockLeaf::Unavailable),
+            // Built with a nonce that has minted.
+            lock(22, 2, LockLeaf::Known(leaf(0xB1))),
+            // At or before the oracle's anchor.
+            lock(9, 3, LockLeaf::Known(leaf(0xB2))),
+            lock(10, 4, LockLeaf::Known(leaf(0xB3))),
+        ];
+        assert_eq!(
+            counts(check_lock_liveness(&locks, None, &state, &logs)),
+            (2, 1, vec![(Warning::UsedNonce, 1)])
+        );
+        // No lock names the last mint's nonce, which is not judged while locks may be missing.
+        assert_eq!(
+            counts(check_mint_backing(&locks, true, &logs)),
+            (1, 1, vec![])
+        );
+        assert_eq!(
+            counts(check_mint_backing(&locks, false, &logs)),
+            (0, 2, vec![])
+        );
+    }
+
+    #[test]
+    fn every_unreviewed_change_and_every_wrong_wire_is_a_finding() {
+        let change = |block_number| EvmChange {
+            block_number,
+            tx_hash: H256::repeat_byte(0x01),
+            change: Change::Oracle(Address::repeat_byte(0x13)),
+        };
+        let logs = EvmLogs {
+            changes: vec![change(100), change(200), change(250)],
+            pinned_block: 300,
+            ..EvmLogs::default()
+        };
+        let findings = |reviewed| check_evm_configuration(&logs, reviewed, 300).findings;
+        assert_eq!(findings(None), 3);
+        assert_eq!(findings(Some(100)), 2);
+        assert_eq!(findings(Some(250)), 0);
+        // The reviewed block lies past what was read.
+        assert_eq!(findings(Some(301)), 1);
+    }
+
+    #[test]
+    fn each_nominated_owner_is_counted_for_as_long_as_it_could_take_over() {
+        let control = |bridge, oracle| {
+            let owners = |nominee| Owners {
+                owner: Some(Address::repeat_byte(0x01)),
+                nominee,
+            };
+            Control {
+                bridge: owners(bridge),
+                oracle: owners(oracle),
+                lock_parsers: vec![],
+            }
+        };
+        let nominee = Some(Address::repeat_byte(0x02));
+        let mut previous = None;
+        assert_eq!(report_control(&mut previous, control(None, None)), 0);
+        assert_eq!(report_control(&mut previous, control(nominee, None)), 1);
+        assert_eq!(report_control(&mut previous, control(nominee, nominee)), 2);
+        assert_eq!(report_control(&mut previous, control(nominee, nominee)), 2);
+        assert_eq!(report_control(&mut previous, control(None, None)), 0);
+    }
+
+    /// The warnings reach the metrics from the checks that ran, and from no other.
+    #[test]
+    fn a_round_keeps_the_warnings_of_the_checks_that_could_look_for_them() {
+        let mut round = Round::default();
+        round.record(Check::LockParsers, check_lock_parsers(&[]));
+        round.record(Check::NimiqOracle, Err(anyhow!("incomplete history")));
+        assert_eq!(
+            round.warnings,
+            BTreeMap::from([(Warning::UpcomingLockParser, 0)])
+        );
     }
 
     #[test]
