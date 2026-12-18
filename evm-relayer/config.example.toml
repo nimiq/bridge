@@ -8,7 +8,7 @@
 database_path = "./bridge-monitor-db"
 
 # Shared RPC endpoints
-evm_rpc_url = "https://polygon-rpc.com"
+evm_rpc_url = "https://polygon.drpc.org"
 nimiq_rpc_url = "http://localhost:8648"
 
 # Shared contract addresses. Neither worker reads evm_bridge_address: GET /info

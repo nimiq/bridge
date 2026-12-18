@@ -92,7 +92,7 @@ fn create_test_api_state(db: MdbxDatabase) -> ApiState {
 
 fn valid_test_config() -> Config {
     Config {
-        evm_rpc_url: Some("https://polygon-rpc.com".to_string()),
+        evm_rpc_url: Some("https://polygon.drpc.org".to_string()),
         evm_bridge_address: Some("0x0000000000000000000000000000000000000000".to_string()),
         nimiq_rpc_url: Some("http://localhost:8648".to_string()),
         nimiq_oracle_address: Some(Address::from([1u8; 20])),

@@ -6,7 +6,7 @@
 nimiq_rpc_url = "http://localhost:8648"
 
 # RPC endpoint of the EVM chain the bridge is on (see evm_chain below), such as
-# a local node, or for Amoy https://rpc-amoy.polygon.technology
+# a local node, or for Amoy https://poly-amoy-testnet.api.pocket.network
 evm_rpc_url = "http://localhost:8545"
 
 # Bridge monitor API endpoint
