@@ -1,0 +1,98 @@
+[build-system]
+requires = ["setuptools>=65.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "evm-nimiq-bridge-web-app"
+version = "0.1.0"
+description = "Web app for the EVM-Nimiq bridge tool (status, lock, mint, burn, release)"
+readme = "README.md"
+requires-python = ">=3.10"
+license = {text = "Apache-2.0"}
+authors = [
+    {name = "Bridge Team"}
+]
+keywords = ["blockchain", "bridge", "evm", "nimiq", "cross-chain", "web"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: Apache Software License",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+]
+
+# aiohttp is already a dependency of the bridge tool, so the server adds no new
+# third-party packages. `evm-nimiq-bridge-tool` is a sibling directory in
+# this repo, not a PyPI release — install.sh installs it editable first, which
+# leaves this requirement already satisfied by the time pip resolves it.
+dependencies = [
+    "aiohttp>=3.9.0",
+    "evm-nimiq-bridge-tool",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=7.4.0",
+    "pytest-asyncio>=0.21.0",
+    "black>=23.0.0",
+    "ruff>=0.1.0",
+    "mypy>=1.7.0",
+]
+
+[project.scripts]
+bridge-web-app = "bridge_web_app.__main__:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+# The built page (pnpm build, which writes static/ and static/assets/) lives inside the package so
+# it resolves from a built wheel too, not only from an editable install.
+[tool.setuptools.package-data]
+bridge_web_app = ["static/*", "static/assets/*"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+testpaths = ["tests"]
+python_files = ["test_*.py"]
+python_classes = ["Test*"]
+python_functions = ["test_*"]
+addopts = "-v --tb=short"
+
+[tool.black]
+line-length = 100
+target-version = ["py310", "py311", "py312"]
+include = '\.pyi?$'
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+extend-exclude = ["build", "venv"]
+
+[tool.ruff.lint]
+select = [
+    "E",   # pycodestyle errors
+    "W",   # pycodestyle warnings
+    "F",   # pyflakes
+    "I",   # isort
+    "B",   # flake8-bugbear
+    "C4",  # flake8-comprehensions
+    "UP",  # pyupgrade
+]
+ignore = [
+    "E501",  # line too long (handled by black)
+]
+
+[tool.mypy]
+python_version = "3.10"
+warn_return_any = true
+warn_unused_configs = true
+disallow_untyped_defs = true
+disallow_incomplete_defs = true
+check_untyped_defs = true
+no_implicit_optional = true
+warn_redundant_casts = true
+warn_unused_ignores = true
+warn_no_return = true
+strict_equality = true

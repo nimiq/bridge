@@ -53,6 +53,7 @@ tests/e2e/docker/runtime/*
 !tests/e2e/docker/runtime/.gitkeep
 
 # Python
+venv/
 __pycache__/
 *.py[cod]
 .pytest_cache/

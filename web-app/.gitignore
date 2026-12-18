@@ -1,0 +1,25 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+*.egg
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Virtualenvs
+venv/
+.venv/
+
+# Secrets — do NOT commit a real config
+config.toml
+
+# Runtime state: the index of what was read from the EVM chain. May be deleted.
+data/
+
+# Node, and the page that `pnpm build` makes
+node_modules/
+/src/bridge_web_app/static/
+
+# What `node tests/preview/check.ts` writes
+/tests/preview/out/
