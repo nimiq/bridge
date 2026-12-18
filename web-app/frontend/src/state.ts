@@ -8,6 +8,7 @@
 import { computed, ref, shallowRef, toRaw, type ComputedRef, type Ref, type ShallowRef } from "vue";
 
 import type * as Actions from "./actions.ts";
+import { switcherView, type SwitcherView } from "./bridges.ts";
 import { createFaucet } from "./faucet.ts";
 import { groupAmount, plainAmount } from "./format.ts";
 import type * as Health from "./health.ts";
@@ -47,6 +48,8 @@ const HISTORY_PAGE = 10;
 export interface Parts {
   config: Config;
   store: Store;
+  /** How many transfers this browser has open on another bridge, which is named by its scope. */
+  openElsewhere: (scope: string) => number;
   session: Pick<
     typeof SessionModule,
     | "getSession"
@@ -96,6 +99,8 @@ export interface State {
   readonly transfer: ComputedRef<View>;
   readonly history: ComputedRef<HistoryView>;
   readonly status: ComputedRef<StatusView>;
+  /** The bridges to choose from. Null if the server has only this one. */
+  readonly switcher: ComputedRef<SwitcherView | null>;
   /** Null until the server has answered, or has not, for the first time. */
   readonly health: ComputedRef<Input["health"]>;
   /** The EVM wallets that this browser offers. */
@@ -139,6 +144,8 @@ export interface State {
   clearFinished(ids: string[]): void;
   /** To be called once a second. */
   tick(): void;
+  /** To be called when what the browser keeps of another bridge may have changed. */
+  bridgesChanged(): void;
 }
 
 /** A view, and what it was made from. */
@@ -244,6 +251,14 @@ export function createState(parts: Parts): State {
   const statusNow = computed(() =>
     answer.value === undefined ? ASKING : statusView(answer.value, config),
   );
+
+  /** Counts the times that the records of other bridges may have changed. */
+  const elsewhere = ref(0);
+  const switcherNow = computed(() => {
+    // It reads `elsewhere`, so that it follows what is kept of the other bridges.
+    const open = elsewhere.value >= 0 ? parts.openElsewhere : () => 0;
+    return switcherView(config.bridges, config.evm.name, busy.value !== null, open);
+  });
 
   const healthNow = computed((): Input["health"] => {
     const { level, reading } = statusNow.value;
@@ -524,6 +539,7 @@ export function createState(parts: Parts): State {
     transfer,
     history: computed(() => historyView(records.value, config, older.value, now.value)),
     status: statusNow,
+    switcher: switcherNow,
     health: healthNow,
     wallets: offered,
     now,
@@ -568,6 +584,9 @@ export function createState(parts: Parts): State {
     clearFinished: (ids) => store.clearFinished(ids),
     tick() {
       now.value = parts.now();
+    },
+    bridgesChanged() {
+      elsewhere.value += 1;
     },
   };
 }

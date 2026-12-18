@@ -25,6 +25,9 @@ export const CONFIG: Config = {
   network_id: "mainnet",
   hub_url: "https://hub.nimiq.com",
   scope: "main-albatross:137:0x00",
+  bridges: [
+    { name: "polygon", short_label: "Polygon", suffix: "", scope: "main-albatross:137:0x00" },
+  ],
   evm: {
     name: "polygon",
     chain_id: 137,

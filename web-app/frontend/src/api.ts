@@ -1,7 +1,9 @@
 // Thin wrapper over the server's API.
 
+import { getContext } from "./context.ts";
 import type {
   Balances,
+  BridgeEntry,
   BurnState,
   Chain,
   Config,
@@ -95,19 +97,31 @@ const post = <T>(path: string, body: unknown) =>
 
 const inTime = () => ({ signal: AbortSignal.timeout(ANSWER_MS) });
 
-export const getConfig = () => get<Config>("/api/config", undefined, inTime());
-export const getStatus = () => get<Status>("/api/status", undefined, inTime());
+/** Where a bridge of the server answers. */
+const of = (bridge: string) => `/api/${encodeURIComponent(bridge)}`;
+
+/** Where the bridge answers that the page is on. Its name is that of its EVM chain. */
+const here = () => of(getContext()!.evm.name);
+
+/** The bridges of the server, the first one first: asked where the address names none. */
+export const getBridges = () =>
+  get<{ bridges: BridgeEntry[] }>("/api/bridges", undefined, inTime());
+/** What the bridge called `bridge` is. All else is asked of the bridge that this made the page's. */
+export const getConfig = (bridge: string) =>
+  get<Config>(`${of(bridge)}/config`, undefined, inTime());
+export const getStatus = () => get<Status>(`${here()}/status`, undefined, inTime());
 /** The balances of the sides that are given, of which there must be one. */
 export const getAccounts = (nimiq?: string, evm?: string) =>
-  get<Balances>("/api/accounts", { ...(nimiq && { nimiq }), ...(evm && { evm }) }, inTime());
+  get<Balances>(`${here()}/accounts`, { ...(nimiq && { nimiq }), ...(evm && { evm }) }, inTime());
 export const getOpenTransfers = (nimiq: string, evm: string) =>
-  get<{ transfers: Transfer[] }>("/api/transfers", { nimiq, evm });
-export const getLock = (hash: string) => get<LockState>(`/api/locks/${hash}`, undefined, inTime());
+  get<{ transfers: Transfer[] }>(`${here()}/transfers`, { nimiq, evm });
+export const getLock = (hash: string) =>
+  get<LockState>(`${here()}/locks/${hash}`, undefined, inTime());
 export const getBurn = (hash: string, target?: string) =>
-  get<BurnState>(`/api/burns/${hash}`, target && { target }, inTime());
+  get<BurnState>(`${here()}/burns/${hash}`, target && { target }, inTime());
 export const getTransaction = (chain: Chain, hash: string) =>
-  get<TransactionState>(`/api/transactions/${chain}/${hash}`, undefined, inTime());
+  get<TransactionState>(`${here()}/transactions/${chain}/${hash}`, undefined, inTime());
 export const prepare = <K extends keyof PrepareRequests>(kind: K, values: PrepareRequests[K]) =>
-  post<PrepareResults[K]>(`/api/prepare/${kind}`, values);
+  post<PrepareResults[K]>(`${here()}/prepare/${kind}`, values);
 export const send = (kind: "lock" | "release", transaction: string) =>
-  post<{ tx_hash: string }>(`/api/send/${kind}`, { transaction });
+  post<{ tx_hash: string }>(`${here()}/send/${kind}`, { transaction });

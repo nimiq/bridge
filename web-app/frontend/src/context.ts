@@ -1,6 +1,6 @@
-// The bridge this server serves: which chains, which contracts, which Hub.
+// The bridge that the page is on: which chains, which contracts, which Hub.
 
-import type { Config } from "./types.ts";
+import type { BridgeEntry, Config } from "./types.ts";
 
 let config: Config | null = null;
 
@@ -25,6 +25,21 @@ const isUrl: Check = (value) => {
   }
 };
 
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null;
+
+/** Whether this names a bridge of the server, with all that the page reads of it. */
+export const isBridgeEntry = (value: unknown): value is BridgeEntry =>
+  isRecord(value) &&
+  isSaid(value.name) &&
+  isSaid(value.short_label) &&
+  isText(value.suffix) &&
+  isSaid(value.scope);
+
+/** The bridges of the server, of which there is at least this one. */
+const isBridges: Check = (value) =>
+  Array.isArray(value) && value.length > 0 && value.every(isBridgeEntry);
+
 interface Checks {
   [key: string]: Check | Checks;
 }
@@ -33,7 +48,9 @@ interface Checks {
 const CHECKS: Checks = {
   hub_url: isUrl,
   scope: isSaid,
+  bridges: isBridges,
   evm: {
+    name: isSaid,
     chain_id: isWhole,
     label: isSaid,
     short_label: isSaid,
@@ -63,9 +80,16 @@ const CHECKS: Checks = {
 
 /** Whether the server has said which bridge this is: something else may answer in its place. */
 export function isConfig(value: unknown, checks = CHECKS): value is Config {
-  if (typeof value !== "object" || value === null) return false;
-  const parts = value as Record<string, unknown>;
+  if (!isRecord(value)) return false;
   return Object.entries(checks).every(([key, check]) =>
-    typeof check === "function" ? check(parts[key]) : isConfig(parts[key], check),
+    typeof check === "function" ? check(value[key]) : isConfig(value[key], check),
   );
+}
+
+/**
+ * Whether this is the bridge that the page's address names. All that the page asks goes to the
+ * bridge of that name, so it must not show the contracts of another one.
+ */
+export function isConfigOf(value: unknown, bridge: string): value is Config {
+  return isConfig(value) && value.evm.name === bridge;
 }

@@ -25,7 +25,8 @@ page's packages are only used to build it. `bridge-web-app` will not start until
 a change to it, run `pnpm build`.
 
 To work on the page, run `pnpm dev` next to a running `bridge-web-app`. It serves the page with hot
-reload on its own port, and passes `/api` on to `bridge-web-app` on port 8090.
+reload on its own port, at the root and at each bridge's name as the server does, and passes `/api`
+on to `bridge-web-app` on port 8090.
 
 ## Run
 
@@ -41,21 +42,50 @@ once, at startup. **Leave `[keys]` out**: they are ignored, and have no business
 
 | Flag | Default | Notes |
 |---|---|---|
-| `--config PATH` | *required* | |
+| `--config PATH` | *required* | Once for each bridge, or a directory for all its `.toml` files. See below |
 | `--hub-url URL` | the network's Hub | `https://hub.nimiq.com` on mainnet, `https://hub.nimiq-testnet.com` on testnet, `https://hub.bridge.nimiq-devnet.com` on the public `bridge-devnet`, `http://localhost:8080` on the local `devnet` |
 | `--host HOST` | `127.0.0.1` | |
 | `--port PORT` | `8090` | |
-| `--index PATH` | `data/index.json` | What was read from the EVM chain. May be deleted |
+| `--data DIR` | `data` | What was read from the EVM chains, `index-<bridge>.json` for each bridge. May be deleted |
 | `--log-level LEVEL` | `INFO` | `DEBUG`, `INFO`, `WARNING`, `ERROR` |
+
+### Several bridges
+
+One server can serve the bridges of one Nimiq network, such as the one to Polygon Amoy and the one to
+Ethereum Sepolia:
+
+```bash
+bridge-web-app --config amoy.toml --config sepolia.toml
+```
+
+- **A bridge is named after its EVM chain**, `network.evm_chain` in its file: `polygon-amoy`,
+  `ethereum-sepolia`. Its page is at that name, <http://127.0.0.1:8090/ethereum-sepolia/>, and so is
+  its part of the API. So a server has one bridge for each chain, and refuses two.
+- **The first one is where a first visit leads.** The root goes on to the bridge that the browser
+  was on last, else to the first `--config`. A directory stands for its `.toml` files in the order
+  of their names.
+- **One Nimiq network.** The bridges share the Hub, the faucet and the user's Nimiq account. Files of
+  two networks are refused: run a server for each.
+- **The page offers the other bridges** in its header, or in its menu where the header has no room.
+  Going to another one loads the page anew: its wallets are made for one bridge's contracts. The
+  accounts stay connected, each bridge keeps its own transfers in the browser, and the page says if
+  one is still open on a bridge that it is not on.
+- Each bridge reads its own chain, with its own relayer and its own limits of work. One whose node
+  is down does not stop the others.
+
+A server of an earlier version kept `data/index.json`. Its bridge takes that file over at the first
+start, as `index-<bridge>.json`.
 
 ### What it needs around it
 
 - **A Nimiq node with a history index**, and at best its own: the server asks it for transactions by
   hash and by address. An EVM endpoint that serves `eth_getLogs` over 1,000 blocks. A relayer.
 - **A Keyguard that knows the bridge.** The Keyguard signs only for the bridges in its
-  `NIMIQ_BRIDGES`. Until yours is listed there, every lock and release is refused.
-- **Time, once.** At its first start the server reads all burns since `evm_bridge_start_block`, and
-  refuses new transfers until it is through. The status page shows how far it is.
+  `NIMIQ_BRIDGES`. Until yours is listed there, every lock and release is refused. With several
+  bridges, each has to be listed.
+- **Time, once.** At its first start the server reads all burns of each bridge since its
+  `evm_bridge_start_block`, and refuses new transfers on it until it is through. The status page
+  shows how far it is.
 
 ### On the public internet
 
@@ -63,7 +93,7 @@ Keep the server on `127.0.0.1` and put a reverse proxy in front of it, which has
 
 - **TLS.** Wallets and the Hub work with secure origins only.
 - **Rate limits per client.** The server limits its work as a whole and shares equal requests, but
-  one client can still use up that whole. `POST /api/prepare/*` is the expensive part.
+  one client can still use up that whole. `POST /api/*/prepare/*` is the expensive part.
 - **A domain of its own.** The page asks people to sign. Do not share its origin with anything else.
 
 The server writes no access log, as that would tie visitors' IP addresses to their accounts on both
@@ -79,10 +109,12 @@ docker build -f web-app/Dockerfile -t bridge-web-app .
 docker run -p 127.0.0.1:8090:8090 -v "$PWD/config.toml:/etc/bridge-web-app/config.toml:ro" -v bridge-web-app:/data bridge-web-app
 ```
 
+- The server serves every `.toml` file in `/etc/bridge-web-app`, in the order of their names: mount
+  one more for one more bridge, such as `10-amoy.toml` and `20-sepolia.toml`.
 - The server runs as user 1001, which has to be able to read `config.toml`.
 - `localhost` in `config.toml` is the container itself. Name the nodes and the relayer by addresses
   that it can reach.
-- `/data` holds the index. Without a volume there, each new container reads all burns again.
+- `/data` holds the indexes. Without a volume there, each new container reads all burns again.
 - Flags such as `--hub-url` go after the image's name.
 
 In [Coolify](https://coolify.io), as an application from this repository:
@@ -94,7 +126,7 @@ In [Coolify](https://coolify.io), as an application from this repository:
 | Dockerfile Location | `/web-app/Dockerfile` |
 | Ports Exposes | `8090` |
 | Domain | one of its own, with `https://` |
-| Persistent Storage, File Mount | `/etc/bridge-web-app/config.toml`, with the configuration as its content |
+| Persistent Storage, File Mount | `/etc/bridge-web-app/config.toml`, with the configuration as its content. One more file there for each further bridge |
 | Persistent Storage, Volume Mount | `/data` |
 | Healthcheck | leave it off: the image has its own, and no `curl` for Coolify's |
 
@@ -119,7 +151,7 @@ Ethereum. On Ethereum the oracle stores only Nimiq's election blocks, so a mint 
 12 hours away. The page says when to come back, and by when: Nimiq nodes prune the proof after
 about a day.
 
-**One open transfer in each direction.** The bridge numbers transfers by destination, and a new one
+**One open transfer in each direction, on each bridge.** The bridge numbers transfers by destination, and a new one
 takes the number after the last *redeemed* one. Two open transfers to one address share a number,
 and only one of them can ever be redeemed. So a second one is refused: by the page, across its tabs;
 by the server when it prepares a transfer, from what is on chain; and for locks once more when they
@@ -148,16 +180,20 @@ Not offered here: sponsored mints, fees, and releases without the relayer. Use `
 
 ## API
 
-Everything is public chain data, so there is no login. Errors are `{"error", "code"}`.
+Everything is public chain data, so there is no login. Errors are `{"error", "code"}`. All but the
+first two routes are of one bridge, below its name: `/api/polygon-amoy/config`. A name that the
+server does not serve is a 404 with the code `no-bridge`.
 
 | Route | |
 |---|---|
-| `GET /api/config` | Networks, contracts and the Hub. Never an RPC URL: those can hold API keys |
-| `GET /api/status`, `/api/health` | The chains, the relayer and the index; the server alone |
-| `GET /api/accounts`, `/api/transfers`, with `?nimiq=&evm=` | Balances; transfers not redeemed yet |
-| `GET /api/locks/{hash}`, `/api/burns/{hash}`, `/api/transactions/{nimiq,evm}/{hash}` | How far it is |
-| `POST /api/prepare/{lock,mint,burn,release}` | What the wallet has to sign |
-| `POST /api/send/{lock,release}` | Push a signed transaction, of this bridge only |
+| `GET /api/health` | The server alone |
+| `GET /api/bridges` | The bridges, the first one first: name, label, and the `scope` the browser keeps its transfers under |
+| `GET /api/{bridge}/config` | Networks, contracts, the Hub, and the same list of bridges. Never an RPC URL: those can hold API keys |
+| `GET /api/{bridge}/status` | The chains, the relayer and the index |
+| `GET /api/{bridge}/accounts`, `/transfers`, with `?nimiq=&evm=` | Balances; transfers not redeemed yet |
+| `GET /api/{bridge}/locks/{hash}`, `/burns/{hash}`, `/transactions/{nimiq,evm}/{hash}` | How far it is |
+| `POST /api/{bridge}/prepare/{lock,mint,burn,release}` | What the wallet has to sign |
+| `POST /api/{bridge}/send/{lock,release}` | Push a signed transaction, of this bridge only |
 
 After a 4xx from `send` this request did not send the transaction; after a 5xx it may have.
 

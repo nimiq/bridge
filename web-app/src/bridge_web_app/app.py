@@ -3,16 +3,15 @@
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import logging
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Mapping, Sequence
 from pathlib import Path
 
 from aiohttp import web
 
 from bridge_web_app import api
 from bridge_web_app.config import WebConfig, bridge_scope, nimiq_info
-from bridge_web_app.index import TransferIndex
+from bridge_web_app.index import TransferIndex, take_over
 from bridge_web_app.service import BridgeService
 
 logger = logging.getLogger(__name__)
@@ -78,41 +77,67 @@ async def handle_index(request: web.Request) -> web.StreamResponse:
     return web.FileResponse(request.app[STATIC] / "index.html")
 
 
-async def _run_service(app: web.Application) -> AsyncIterator[None]:
-    service = app[api.SERVICE]
-    indexing = asyncio.create_task(service.keep_index())
+async def handle_named(request: web.Request) -> web.StreamResponse:
+    """A bridge's name without the slash after it: the page reads its bridge from the path."""
+    raise web.HTTPFound(f"{request.path}/")
+
+
+async def _run_services(app: web.Application) -> AsyncIterator[None]:
+    services = app[api.SERVICES].values()
+    indexing = [asyncio.create_task(service.keep_index()) for service in services]
     yield
-    indexing.cancel()
-    with contextlib.suppress(asyncio.CancelledError):
-        await indexing
-    service.close()
+    for task in indexing:
+        task.cancel()
+    await asyncio.gather(*indexing, return_exceptions=True)
+    for service in services:
+        service.close()
+
+
+def index_path(data_dir: Path, name: str) -> Path:
+    """Where the bridge called ``name`` keeps what was read from its EVM chain."""
+    return data_dir / f"index-{name}.json"
 
 
 def create_app(
-    config: WebConfig,
-    index_path: Path | None = None,
-    service: BridgeService | None = None,
+    configs: Sequence[WebConfig],
+    data_dir: Path | None = None,
+    services: Mapping[str, BridgeService] | None = None,
     static_dir: Path = STATIC_DIR,
 ) -> web.Application:
     """Build the aiohttp application.
 
     Args:
-        config: What to serve.
-        index_path: Where to keep the burns read from the EVM chain, so that a restart does not
-            read them all again.
-        service: A pre-built service, for tests.
+        configs: The bridges to serve, as `load_configs` gives them. A first visit leads to the
+            first one.
+        data_dir: Where each bridge keeps the burns read from its EVM chain, so that a restart
+            does not read them all again.
+        services: Pre-built services by the names of their bridges, for tests.
         static_dir: The built page, with its ``index.html``.
     """
     app = web.Application(middlewares=[api.json_errors], client_max_size=MAX_BODY_BYTES)
-    if service is None:
-        service = BridgeService(config, TransferIndex(bridge_scope(config.bridge), index_path))
-    app[api.SERVICE] = service
+    if services is None:
+        services = {config.name: _service(config, data_dir) for config in configs}
+    app[api.SERVICES] = {config.name: services[config.name] for config in configs}
     app[STATIC] = static_dir
-    app[HEADERS] = security_headers(config)
-    app.cleanup_ctx.append(_run_service)
+    # One Nimiq network, so one faucet.
+    app[HEADERS] = security_headers(configs[0])
+    app.cleanup_ctx.append(_run_services)
     app.on_response_prepare.append(_add_headers)
 
     app.add_routes([web.get("/", handle_index), web.get("/api/health", handle_health)])
+    for config in configs:
+        app.add_routes(
+            [web.get(f"/{config.name}/", handle_index), web.get(f"/{config.name}", handle_named)]
+        )
     api.add_routes(app)
     app.add_routes([web.static("/static", static_dir, name="static")])
     return app
+
+
+def _service(config: WebConfig, data_dir: Path | None) -> BridgeService:
+    scope = bridge_scope(config.bridge)
+    if data_dir is None:
+        return BridgeService(config, TransferIndex(scope))
+    path = index_path(data_dir, config.name)
+    take_over(data_dir / "index.json", path, scope)
+    return BridgeService(config, TransferIndex(scope, path))

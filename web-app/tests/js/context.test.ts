@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "vite-plus/test";
 
-import { isConfig } from "../../frontend/src/context.ts";
+import { isConfig, isConfigOf } from "../../frontend/src/context.ts";
 import { CONFIG, ETHEREUM } from "./view-fixtures.ts";
 
 test("a configuration is one if it says all that the page cannot do without", () => {
@@ -27,10 +27,11 @@ test("a configuration that misses something, or has it wrong, is none", () => {
       [...before, key],
       ...(typeof value === "object" && value ? paths(value as object, [...before, key]) : []),
     ]);
-  // These two nobody reads.
-  const unread = new Set(["network_id", "evm.name"]);
+  // This one nobody reads. The bridges have a test of their own.
+  const unread = new Set(["network_id"]);
+  const listed = (path: string[]) => path[0] === "bridges" && path.length > 1;
   for (const path of paths(CONFIG)) {
-    if (unread.has(path.join("."))) continue;
+    if (unread.has(path.join(".")) || listed(path)) continue;
     for (const wrong of [undefined, {}, true]) {
       assert.equal(
         isConfig(damaged(path, wrong)),
@@ -47,4 +48,41 @@ test("a configuration that misses something, or has it wrong, is none", () => {
   ] as const) {
     assert.equal(isConfig(damaged([...path], wrong)), false, path.join("."));
   }
+});
+
+test("a configuration names the bridges of its server, each with all that the page reads", () => {
+  const [own] = CONFIG.bridges;
+  const sepolia = {
+    name: "ethereum-sepolia",
+    short_label: "Ethereum",
+    suffix: "Sepolia",
+    scope: "s",
+  };
+  assert.ok(isConfig({ ...CONFIG, bridges: [own, sepolia] }));
+  for (const bridges of [
+    [],
+    "polygon",
+    [null],
+    ["polygon"],
+    [{ ...own, name: "" }],
+    [{ ...own, name: undefined }],
+    [{ ...own, short_label: "" }],
+    [{ ...own, suffix: null }],
+    [{ ...own, scope: "" }],
+    [own, { ...sepolia, scope: 5 }],
+  ]) {
+    assert.equal(isConfig({ ...CONFIG, bridges }), false, JSON.stringify(bridges));
+  }
+});
+
+test("a configuration is that of the address only if it is of the bridge that the address names", () => {
+  assert.ok(isConfigOf(CONFIG, "polygon"));
+  assert.ok(isConfigOf(ETHEREUM, "ethereum"));
+  // Something else answered, or the server serves another bridge under this name by now.
+  assert.equal(isConfigOf(CONFIG, "ethereum"), false);
+  assert.equal(
+    isConfigOf({ ...CONFIG, evm: { ...CONFIG.evm, name: undefined } }, "polygon"),
+    false,
+  );
+  assert.equal(isConfigOf(null, "polygon"), false);
 });

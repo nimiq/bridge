@@ -25,10 +25,25 @@ const vendoredLicenses: Plugin = {
   },
 };
 
+/**
+ * The server has the page at the root and at the name of each bridge, "/polygon-amoy/", where the
+ * page reads which bridge it is on. So has `pnpm dev`, which would have it only below `base`.
+ */
+const pageAtBridges: Plugin = {
+  name: "page-at-bridges",
+  apply: "serve",
+  configureServer(server) {
+    server.middlewares.use((request, _response, next) => {
+      if (/^\/(?:[a-z-]+\/)?(?:\?.*)?$/.test(request.url ?? "")) request.url = "/static/index.html";
+      next();
+    });
+  },
+};
+
 export default defineConfig({
   root: "frontend",
   base: "/static/",
-  plugins: [vue(), vendoredLicenses],
+  plugins: [vue(), vendoredLicenses, pageAtBridges],
   build: {
     outDir: "../src/bridge_web_app/static",
     emptyOutDir: true,

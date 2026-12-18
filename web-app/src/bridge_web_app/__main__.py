@@ -13,13 +13,13 @@ DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8090
 
 
-def default_index_path() -> Path:
+def default_data_dir() -> Path:
     """Next to the source when run from a checkout, else in the user's state directory."""
     project = Path(__file__).resolve().parents[2]
     if (project / "pyproject.toml").is_file():
-        return project / "data" / "index.json"
+        return project / "data"
     state = os.environ.get("XDG_STATE_HOME") or Path.home() / ".local" / "state"
-    return Path(state) / "bridge-web-app" / "index.json"
+    return Path(state) / "bridge-web-app"
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -31,9 +31,13 @@ def build_parser() -> argparse.ArgumentParser:
         "--config",
         type=Path,
         required=True,
+        action="append",
         metavar="PATH",
-        help="A bridge-tool config.toml that names the endpoints and contracts. Its private keys "
-        "are ignored, and it is read once, at startup.",
+        help="A bridge-tool config.toml that names the endpoints and contracts of a bridge. Its "
+        "private keys are ignored, and it is read once, at startup. Give it once for each bridge "
+        "to serve, or name a directory for all its .toml files, in the order of their names. "
+        "The bridges must be on one Nimiq network, each on an EVM chain of its own. A first "
+        "visit leads to the first one.",
     )
     parser.add_argument(
         "--hub-url",
@@ -54,12 +58,13 @@ def build_parser() -> argparse.ArgumentParser:
         help=f"Port to listen on (default: {DEFAULT_PORT}).",
     )
     parser.add_argument(
-        "--index",
+        "--data",
         type=Path,
         default=None,
-        metavar="PATH",
-        help="File for what was read from the EVM chain, which a restart continues from (default: "
-        "data/index.json next to the web app's source). It may be deleted.",
+        metavar="DIR",
+        help="Directory for what was read from the EVM chains, one file for each bridge, which a "
+        "restart continues from (default: data next to the web app's source). The files may be "
+        "deleted.",
     )
     parser.add_argument(
         "--log-level",
@@ -87,12 +92,12 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     from bridge_web_app import app as web_app
-    from bridge_web_app.config import load_config
+    from bridge_web_app.config import load_configs
 
     setup_logging(args.log_level)
 
     try:
-        config = load_config(args.config, args.hub_url)
+        configs = load_configs(args.config, args.hub_url)
     except ConfigurationError as exc:
         print(f"✗ Configuration error: {exc}", file=sys.stderr)
         return 1
@@ -104,7 +109,7 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     app = web_app.create_app(
-        config, index_path=args.index or default_index_path(), static_dir=web_app.STATIC_DIR
+        configs, data_dir=args.data or default_data_dir(), static_dir=web_app.STATIC_DIR
     )
     print(f"Bridge web app listening on http://{args.host}:{args.port}", file=sys.stderr)
     # No access log: it would tie visitors' IP addresses to their accounts on both chains.

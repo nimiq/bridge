@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, test, vi } from "vite-plus/test";
 
+import { CONFIG } from "./view-fixtures.ts";
+
 /** What the server is asked, each answered by hand. */
 let asked: {
   answer: (body: unknown, status?: number) => Promise<void>;
@@ -24,7 +26,7 @@ beforeEach(() => {
     return limit.signal;
   });
   vi.stubGlobal("fetch", (path: string, options?: RequestInit) => {
-    assert.equal(path, "/api/status");
+    assert.equal(path, "/api/polygon/status");
     return new Promise<Response>((resolve, reject) => {
       const { signal } = options ?? {};
       signal?.addEventListener("abort", () => reject(signal.reason as Error));
@@ -58,6 +60,8 @@ afterEach(() => {
 
 /** The module afresh, with what its listeners read each time that they were told. */
 async function open() {
+  const { setContext } = await import("../../frontend/src/context.ts");
+  setContext(CONFIG);
   const health = await import("../../frontend/src/health.ts");
   const told: unknown[] = [];
   health.onStatus(() => void told.push(health.getStatus()));

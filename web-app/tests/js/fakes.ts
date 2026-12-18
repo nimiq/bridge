@@ -63,13 +63,13 @@ export async function settle() {
 export type Answer = [status: number, body: unknown] | "unreadable" | "offline";
 
 export interface Asked {
-  /** "POST /api/send/lock", without the query. */
+  /** "POST /api/polygon/send/lock", without the query. */
   what: string;
   query: Record<string, string>;
   body: Record<string, unknown>;
 }
 
-/** `fetch`, answered by `answers`: the longest start of "POST /api/send/lock" counts. */
+/** `fetch`, answered by `answers`: the longest start of "POST /api/polygon/send/lock" counts. */
 export class FakeServer {
   asked: Asked[] = [];
   answers: Record<string, Answer | ((asked: Asked) => Answer | Promise<Answer>)> = {};
@@ -281,22 +281,22 @@ export const PREPARED_RELEASE = preparedRelease();
 
 /** What the server says of a bridge where nothing is going on. */
 const QUIET: FakeServer["answers"] = {
-  "GET /api/accounts": ({ query }) => [
+  "GET /api/polygon/accounts": ({ query }) => [
     200,
     {
       ...(query.nimiq && { nimiq: query.nimiq, nim_luna: 1_000_000_000 }),
       ...(query.evm && { evm: query.evm, wnim_luna: 2_000_000_000, native_wei: "3" }),
     },
   ],
-  "GET /api/transfers": [200, { transfers: [] }],
-  "GET /api/locks/": [200, { phase: "unknown", head: 41_208_000 }],
-  "GET /api/burns/": [200, { phase: "unknown" }],
-  "GET /api/transactions/": [200, { phase: "unknown" }],
-  "POST /api/prepare/lock": ({ body }) => [200, preparedLock(body)],
-  "POST /api/prepare/burn": ({ body }) => [200, preparedBurn(body)],
-  "POST /api/prepare/mint": [200, PREPARED_MINT],
-  "POST /api/prepare/release": [200, PREPARED_RELEASE],
-  "POST /api/send/": [200, { tx_hash: SIGNED.hash }],
+  "GET /api/polygon/transfers": [200, { transfers: [] }],
+  "GET /api/polygon/locks/": [200, { phase: "unknown", head: 41_208_000 }],
+  "GET /api/polygon/burns/": [200, { phase: "unknown" }],
+  "GET /api/polygon/transactions/": [200, { phase: "unknown" }],
+  "POST /api/polygon/prepare/lock": ({ body }) => [200, preparedLock(body)],
+  "POST /api/polygon/prepare/burn": ({ body }) => [200, preparedBurn(body)],
+  "POST /api/polygon/prepare/mint": [200, PREPARED_MINT],
+  "POST /api/polygon/prepare/release": [200, PREPARED_RELEASE],
+  "POST /api/polygon/send/": [200, { tx_hash: SIGNED.hash }],
 };
 
 /** Where the session is kept. The wallet with the id "injected" is `window.ethereum`. */

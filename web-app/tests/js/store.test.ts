@@ -3,6 +3,7 @@ import { test } from "vite-plus/test";
 
 import {
   browserStorage,
+  openCount,
   openTransfer,
   reconcile,
   StorageError,
@@ -226,4 +227,33 @@ test("somebody else's transfer, once dismissed, stays dismissed and is listed as
   const record = burn({ hash: HASH, foreign: true, status: "dismissed" });
   const result = reconcile([record], [found({ own: false })], WHO);
   assert.deepEqual([result.add, result.patch, result.foreign.length], [[], [], 1]);
+});
+
+test("how many transfers are open on a bridge is counted from what the browser keeps of it", () => {
+  const storage = new FakeStorage();
+  const amoy = new Store(storage, "amoy");
+  amoy.add(burn({ id: "one" }));
+  amoy.add(burn({ id: "two", status: "done" }));
+  amoy.add(burn({ id: "three", kind: "lock" }));
+  amoy.add(burn({ id: "four", status: "dismissed" }));
+  new Store(storage, "sepolia").add(burn({ id: "five" }));
+  assert.equal(openCount(storage, "amoy"), 2);
+  assert.equal(openCount(storage, "sepolia"), 1);
+  assert.equal(openCount(storage, "polygon"), 0);
+});
+
+test("a bridge whose records cannot be read has nothing open, as far as anyone can tell", () => {
+  const storage = new FakeStorage();
+  storage.setItem("nimiq-bridge:amoy", "{not json");
+  assert.equal(openCount(storage, "amoy"), 0);
+  storage.setItem("nimiq-bridge:amoy", JSON.stringify([null, 5, { status: "open" }]));
+  assert.equal(openCount(storage, "amoy"), 1);
+  const forbidden: KeyValueStorage = {
+    getItem() {
+      throw new DOMException("Access is denied for this document.", "SecurityError");
+    },
+    setItem() {},
+    removeItem() {},
+  };
+  assert.equal(openCount(forbidden, "amoy"), 0);
 });

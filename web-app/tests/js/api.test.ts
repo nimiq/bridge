@@ -1,13 +1,19 @@
 import assert from "node:assert/strict";
-import { afterEach, test, vi } from "vite-plus/test";
+import { afterEach, beforeEach, test, vi } from "vite-plus/test";
 
 import * as api from "../../frontend/src/api.ts";
-import { ApiError, getConfig } from "../../frontend/src/api.ts";
+import { ApiError } from "../../frontend/src/api.ts";
+import { setContext } from "../../frontend/src/context.ts";
+import { CONFIG, ETHEREUM } from "./view-fixtures.ts";
 
 const realFetch = globalThis.fetch;
+beforeEach(() => setContext(CONFIG));
 afterEach(() => {
   globalThis.fetch = realFetch;
 });
+
+/** The configuration of the bridge that the page's address names. */
+const getConfig = () => api.getConfig("polygon");
 
 /** A server that answers every request with `body`. */
 function serve(status: number, body: string) {
@@ -60,18 +66,50 @@ test("only questions whose answer somebody waits for, and that change nothing, h
   await api.getLock("ab");
   await api.getBurn("cd", "NQ07");
   await api.getTransaction("evm", "ef");
-  await api.getConfig();
+  await getConfig();
+  await api.getBridges();
   await api.getAccounts("a");
   await api.getOpenTransfers("a", "b");
   await api.send("lock", "00");
   assert.deepEqual(limited, [
-    "/api/status",
-    "/api/locks/ab",
-    "/api/burns/cd?target=NQ07",
-    "/api/transactions/evm/ef",
-    "/api/config",
-    "/api/accounts?nimiq=a",
+    "/api/polygon/status",
+    "/api/polygon/locks/ab",
+    "/api/polygon/burns/cd?target=NQ07",
+    "/api/polygon/transactions/evm/ef",
+    "/api/polygon/config",
+    "/api/bridges",
+    "/api/polygon/accounts?nimiq=a",
   ]);
+});
+
+test("everything is asked of the bridge that the page is on", async () => {
+  const asked: string[] = [];
+  globalThis.fetch = async (path, options) => {
+    asked.push(`${options?.method ?? "GET"} ${path as string}`);
+    return new Response("{}", { status: 200 });
+  };
+  setContext(ETHEREUM);
+  await api.getStatus();
+  await api.getOpenTransfers("a", "b");
+  await api.prepare("mint", { tx_hash: "ab", evm: "0x" });
+  await api.send("release", "00");
+  assert.deepEqual(asked, [
+    "GET /api/ethereum/status",
+    "GET /api/ethereum/transfers?nimiq=a&evm=b",
+    "POST /api/ethereum/prepare/mint",
+    "POST /api/ethereum/send/release",
+  ]);
+});
+
+test("which bridge it is, and which there are, is asked before the page is on one", async () => {
+  const asked: string[] = [];
+  globalThis.fetch = async (path) => {
+    asked.push(path as string);
+    return new Response("{}", { status: 200 });
+  };
+  await api.getConfig("ethereum-sepolia");
+  await api.getBridges();
+  assert.deepEqual(asked, ["/api/ethereum-sepolia/config", "/api/bridges"]);
 });
 
 test("a server that hangs at the start is one that cannot be reached", async () => {

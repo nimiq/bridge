@@ -69,6 +69,20 @@ def describe_lock(lock: SentLock, nimiq: str, is_next: bool) -> dict[str, Any]:
     }
 
 
+def take_over(old: Path, new: Path, scope: str) -> None:
+    """Make ``old`` the file of the bridge named by ``scope``, if it is that bridge's and the
+    bridge has none yet. An older version kept the index of its one bridge there."""
+    if new.exists() or not old.is_file():
+        return
+    try:
+        if json.loads(old.read_text(encoding="utf-8"))["scope"] != scope:
+            return
+        os.replace(old, new)
+        logger.info("Took %s over as %s", old, new)
+    except (OSError, ValueError, KeyError, TypeError):
+        logger.warning("Could not take %s over", old, exc_info=True)
+
+
 class TransferIndex:
     """Every lock and burn of one bridge.
 

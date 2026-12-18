@@ -4,11 +4,12 @@ import { createVaporApp, ref, shallowReactive } from "vue";
 
 import * as actions from "./actions.ts";
 import * as api from "./api.ts";
-import { isConfig, setContext } from "./context.ts";
+import { bridgeAddress, bridgeIn, lastBridge, rememberBridge, startingBridge } from "./bridges.ts";
+import { isBridgeEntry, isConfigOf, setContext } from "./context.ts";
 import * as health from "./health.ts";
 import * as session from "./session.ts";
 import { createState, type State } from "./state.ts";
-import { browserStorage, StorageError, Store } from "./store.ts";
+import { browserStorage, openCount, StorageError, Store, type KeyValueStorage } from "./store.ts";
 import * as tracker from "./tracker.ts";
 import type { Config } from "./types.ts";
 import App from "./ui/App.vue";
@@ -27,6 +28,16 @@ const isMobile = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
 const isOneColumn = () =>
   getComputedStyle(document.documentElement).getPropertyValue("--columns").trim() === "1";
 
+/** The bridge that the address names. At the root there is none, and the page goes on to one. */
+const named = bridgeIn(location.pathname);
+
+/** What remembers the bridge of the last visit. A browser may forbid even to look at it. */
+const remembered: KeyValueStorage = {
+  getItem: (key) => window.localStorage.getItem(key),
+  setItem: (key, value) => window.localStorage.setItem(key, value),
+  removeItem: (key) => window.localStorage.removeItem(key),
+};
+
 /** What the page is drawn from: nothing until the server has said which bridge this is. */
 const start = shallowReactive<{
   bridge: { config: Config; state: State } | null;
@@ -40,16 +51,16 @@ let opened = false;
 
 /** Whatever throws comes first, so that nothing is left behind then. */
 function open(config: Config) {
-  const store = new Store(
-    browserStorage(() => window.localStorage),
-    config.scope,
-  );
+  const storage = browserStorage(() => window.localStorage);
+  const store = new Store(storage, config.scope);
   const phone = ref(isMobile && isOneColumn());
   setContext(config);
+  rememberBridge(remembered, config.evm.name);
   tracker.init(store);
   const state = createState({
     config,
     store,
+    openElsewhere: (scope) => openCount(storage, scope),
     session,
     tracker,
     actions,
@@ -64,6 +75,8 @@ function open(config: Config) {
 
   window.addEventListener("storage", (event) => {
     if (store.isKey(event.key)) store.changed();
+    // A tab on another bridge wrote, or everything was cleared, which comes without a key.
+    if (event.key === null || !store.isKey(event.key)) state.bridgesChanged();
   });
   onLayout(() => {
     phone.value = isMobile && isOneColumn();
@@ -87,20 +100,39 @@ function open(config: Config) {
 
 let again: ReturnType<typeof setTimeout> | undefined;
 
+/**
+ * Go on from the root to a bridge: that of the last visit, else the server's first one. The address
+ * then names it, so that a link to the page, or another tab, is on the same bridge. Whether there
+ * was one to go to.
+ */
+async function goOn(): Promise<boolean> {
+  const answer = await api.getBridges().catch(() => null);
+  // Something else may have answered in the server's place.
+  const listed: unknown[] = Array.isArray(answer?.bridges) ? answer.bridges : [];
+  const name = startingBridge(listed.filter(isBridgeEntry), lastBridge(remembered));
+  if (name === null) return false;
+  location.replace(bridgeAddress(name, location));
+  return true;
+}
+
 /** Ask which bridge this is, until the server says it. */
 async function load(): Promise<void> {
   clearTimeout(again);
-  const config: unknown = await api.getConfig().catch(() => null);
-  if (opened) return;
-  try {
-    if (isConfig(config)) return open(config);
-  } catch (error) {
-    if (error instanceof StorageError) {
-      // Asking again does not help: the user has to allow it, and the browser then loads anew.
-      start.forbidden = error.message;
-      return;
+  if (named === null) {
+    if (await goOn()) return;
+  } else {
+    const config: unknown = await api.getConfig(named).catch(() => null);
+    if (opened) return;
+    try {
+      if (isConfigOf(config, named)) return open(config);
+    } catch (error) {
+      if (error instanceof StorageError) {
+        // Asking again does not help: the user has to allow it, and the browser then loads anew.
+        start.forbidden = error.message;
+        return;
+      }
+      console.error(error);
     }
-    console.error(error);
   }
   start.failed = true;
   clearTimeout(again);

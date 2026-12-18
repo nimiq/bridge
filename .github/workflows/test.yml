@@ -333,7 +333,7 @@ jobs:
         run: >-
           node tests/preview/check.ts --no-build --jobs 4
           --sizes 390x844,1280x800
-          --only F1-first,B-lock-new,W1-waiting,B-lock-crossing,B-lock-ready,B-lock-done,B-burn-new,B-burn-crossing,B-burn-ready,B-burn-done,H-amount,failed,TP-menu,T-history,TP-find,T-status,status-node-down,T-config
+          --only F1-first,B-lock-new,W1-waiting,B-lock-crossing,B-lock-ready,B-lock-done,B-burn-new,B-burn-crossing,B-burn-ready,B-burn-done,H-amount,failed,TP-menu,T-history,TP-find,T-status,status-node-down,T-config,S5-elsewhere-open,S6-elsewhere-menu
 
   # The golden vectors prove byte compatibility with consensus, so they must
   # come from the core-rs commit the end-to-end node runs: both generators lock

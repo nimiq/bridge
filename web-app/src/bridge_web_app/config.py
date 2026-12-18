@@ -6,6 +6,7 @@ can be used, but the server never holds them.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -45,6 +46,11 @@ class WebConfig:
     bridge: BridgeConfig
     hub_url: str
 
+    @property
+    def name(self) -> str:
+        """Names the bridge in addresses: that of its EVM chain, such as "polygon-amoy"."""
+        return str(chain_info(self.bridge)["name"])
+
 
 def load_config(path: Path, hub_url: str | None = None) -> WebConfig:
     """Read and check ``path``.
@@ -67,6 +73,44 @@ def load_config(path: Path, hub_url: str | None = None) -> WebConfig:
     if parsed.scheme not in ("http", "https") or not parsed.netloc:
         raise ConfigurationError(f"Invalid Hub URL: {hub_url}")
     return WebConfig(bridge, hub_url)
+
+
+def load_configs(paths: Sequence[Path], hub_url: str | None = None) -> list[WebConfig]:
+    """Read and check the bridges to serve, in the order given. A directory stands for its
+    ``*.toml`` files, in the order of their names.
+
+    One server serves the bridges of one Nimiq network, which share its Hub, and one bridge for
+    each EVM chain, which names it.
+
+    Raises:
+        ConfigurationError: If there is none, one is unusable, or two do not go together.
+    """
+    files: list[Path] = []
+    for path in paths:
+        if not path.is_dir():
+            files.append(path)
+            continue
+        found = sorted(path.glob("*.toml"))
+        if not found:
+            raise ConfigurationError(f"There is no .toml file in {path}")
+        files.extend(found)
+    if not files:
+        raise ConfigurationError("Name the configuration of at least one bridge")
+    configs = [load_config(file, hub_url) for file in files]
+    networks = sorted({config.bridge.network_id for config in configs})
+    if len(networks) > 1:
+        raise ConfigurationError(
+            f"A server serves the bridges of one Nimiq network, not of {' and '.join(networks)}"
+        )
+    seen: dict[str, Path] = {}
+    for file, config in zip(files, configs, strict=True):
+        if config.name in seen:
+            raise ConfigurationError(
+                f"{seen[config.name]} and {file} are both on {config.name}: a server serves one "
+                "bridge for each EVM chain"
+            )
+        seen[config.name] = file
+    return configs
 
 
 def bridge_scope(config: BridgeConfig) -> str:
@@ -118,10 +162,26 @@ def nimiq_info(config: BridgeConfig) -> dict[str, Any]:
     }
 
 
-def public_config(config: WebConfig) -> dict[str, Any]:
-    """What the browser may know. No RPC URL: providers put API keys in them."""
+def bridge_entry(config: WebConfig) -> dict[str, str]:
+    """How the page names a bridge among the others, and finds what the browser stored of it."""
+    chain = chain_info(config.bridge)
+    return {
+        "name": config.name,
+        "short_label": chain["short_label"],
+        "suffix": chain["suffix"],
+        "scope": bridge_scope(config.bridge),
+    }
+
+
+def public_config(config: WebConfig, served: Sequence[WebConfig] | None = None) -> dict[str, Any]:
+    """What the browser may know. No RPC URL: providers put API keys in them.
+
+    Args:
+        served: Every bridge of the server, this one among them. Without it, only this one.
+    """
     bridge = config.bridge
     return {
+        "bridges": [bridge_entry(one) for one in (served or [config])],
         "network_id": bridge.network_id,
         "hub_url": config.hub_url,
         "scope": bridge_scope(bridge),

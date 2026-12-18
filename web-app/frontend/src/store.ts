@@ -36,6 +36,20 @@ export function browserStorage(get: () => KeyValueStorage): KeyValueStorage {
   }
 }
 
+/**
+ * How many transfers this browser has open on the bridge that `scope` names: for a page on
+ * another bridge, which shows none of them. Zero if nobody can tell.
+ */
+export function openCount(storage: KeyValueStorage, scope: string): number {
+  try {
+    const records: unknown = JSON.parse(storage.getItem(keyOf(scope)) ?? "[]");
+    if (!Array.isArray(records)) return 0;
+    return records.filter((one: { status?: unknown } | null) => one?.status === "open").length;
+  } catch {
+    return 0;
+  }
+}
+
 export class Store {
   #storage: KeyValueStorage;
   #key: string;

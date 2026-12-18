@@ -39,5 +39,6 @@ EXPOSE 8090
 HEALTHCHECK --interval=10s --timeout=5s --start-period=20s --retries=3 \
     CMD ["python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8090/api/health', timeout=4)"]
 
-# More flags, such as --hub-url, can follow the image's name.
-ENTRYPOINT ["bridge-web-app", "--host", "0.0.0.0", "--port", "8090", "--config", "/etc/bridge-web-app/config.toml", "--index", "/data/index.json"]
+# One bridge for each .toml file in /etc/bridge-web-app. More flags, such as --hub-url, can follow
+# the image's name.
+ENTRYPOINT ["bridge-web-app", "--host", "0.0.0.0", "--port", "8090", "--config", "/etc/bridge-web-app", "--data", "/data"]

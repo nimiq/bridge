@@ -4,7 +4,7 @@
 import type { Result } from "./check.ts";
 import type { Browser, Tab } from "./driver.ts";
 import { type Found, locate, settle } from "./rules.ts";
-import { STATES, type Step } from "./states.ts";
+import { pathOf, STATES, type Step } from "./states.ts";
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -92,7 +92,15 @@ export async function inUse(browser: Browser, base: string): Promise<Result[]> {
       query = "",
       size = DESKTOP,
       mobile = Math.min(size.width, size.height) < 500,
-    }: { steps?: Step[]; query?: string; size?: typeof DESKTOP; mobile?: boolean },
+      at = pathOf(state),
+    }: {
+      steps?: Step[];
+      query?: string;
+      size?: typeof DESKTOP;
+      mobile?: boolean;
+      /** Where to open it, if not at the bridge of the state. */
+      at?: string;
+    },
     what: (tab: Tab, say: Say, found: Found[]) => Promise<void>,
   ) => {
     jobs.push(async () => {
@@ -101,7 +109,9 @@ export async function inUse(browser: Browser, base: string): Promise<Result[]> {
       const say = (text: string) => void found.push({ rule, text });
       try {
         await tab.prepare(size, mobile);
-        await tab.goto(`${base}/?state=${state}${query}`);
+        await tab.goto(`${base}${at}${query}`);
+        // The root goes on to a bridge, which is another page.
+        if (at !== pathOf(state)) await sleep(1_500);
         await tab.run(settle, 300, 6_000);
         await act(tab, steps, found);
         await sleep(AT_REST_MS);
@@ -1606,6 +1616,91 @@ export async function inUse(browser: Browser, base: string): Promise<Result[]> {
       expect(say, "what is read too early", await tab.run(outOfOrder), []);
     });
   }
+
+  // ── The other bridges ──────────────────────────────────────────────
+
+  // The header lies over both sides, and the menu of the bridges is dark: it has to end on the Nimiq
+  // side, also where that side is at its narrowest and the menu at its longest.
+  const beforeBorder = () => {
+    const side = document.querySelector(".side--nimiq")!.getBoundingClientRect();
+    const button = document.querySelector(".top__bridge button")!.getBoundingClientRect();
+    return Math.round(side.right - button.right);
+  };
+  for (const width of [1120, 1160, 1199, 1200, 1239, 1240, 1280, 1440]) {
+    const size = { width, height: 800 };
+    look("bridges", "S7-bridges-narrow", { size }, async (tab, say) => {
+      const room = await tab.run<number>(beforeBorder);
+      if (room < 12)
+        say(`at ${width} px the menu of the bridges ends ${room} px before the border`);
+    });
+  }
+  // Another bridge is another address, with the part of the page that is shown. The page's own
+  // bridge leads nowhere.
+  const choices = () =>
+    [...document.querySelectorAll(".top__bridge .bridges__choice")].map((one) => [
+      one.getAttribute("href"),
+      one.getAttribute("aria-current"),
+      one.getAttribute("aria-disabled"),
+    ]);
+  look("bridges", "S1-bridges", {}, async (tab, say) => {
+    expect(say, "where the bridges lead", await tab.run(choices), [
+      [null, "true", null],
+      ["/ethereum-sepolia/#transfer", null, null],
+    ]);
+  });
+  const toHistory: Step[] = [
+    ["click", "History"],
+    ["click", "Bridge: Polygon Amoy"],
+  ];
+  look("bridges", "S1-bridges", { steps: toHistory }, async (tab, say) => {
+    const leads = (await tab.run<(string | null)[][]>(choices)).map(([href]) => href);
+    expect(say, "where the bridges lead from History", leads, [null, "/ethereum-sepolia/#history"]);
+  });
+  // While a wallet asks, nobody leaves for another bridge: the hash of what it sends could be lost.
+  look("bridges", "S8-bridges-asking", {}, async (tab, say) => {
+    expect(say, "where the bridges lead while the wallet asks", await tab.run(choices), [
+      [null, "true", null],
+      [null, null, "true"],
+    ]);
+  });
+  // What another tab does to the transfers of the other bridge is seen here: it ends one, or the
+  // user clears everything, which a browser tells without a key.
+  const signs = () => [
+    document.querySelector(".top__bridge button")!.getAttribute("aria-label"),
+    document.querySelector(".top__bridge .top__sign") !== null,
+  ];
+  const cleared = (key: string | null) => {
+    if (key === null) localStorage.clear();
+    else localStorage.removeItem(key);
+    window.dispatchEvent(new StorageEvent("storage", { key }));
+  };
+  for (const key of ["nimiq-bridge:preview-other", null]) {
+    look("bridges", "S4-elsewhere", {}, async (tab, say) => {
+      const before = await tab.run(signs);
+      await tab.run(cleared, key);
+      await sleep(AT_REST_MS);
+      expect(
+        say,
+        `the sign before and after another tab cleared ${key}`,
+        [before, await tab.run(signs)],
+        [
+          ["Bridge: Ethereum Sepolia: 1 open transfer on Polygon Amoy", true],
+          ["Bridge: Ethereum Sepolia", false],
+        ],
+      );
+    });
+  }
+  // The root goes on to a bridge, which is in the address from then on, and is the one that the next
+  // visit starts at.
+  const landed = () => [location.pathname, localStorage.getItem("nimiq-bridge:last")];
+  look("bridges", "S4-elsewhere", { at: "/?state=S4-elsewhere" }, async (tab, say) => {
+    const there = [await tab.run(heading), ...(await tab.run<(string | null)[]>(landed))];
+    expect(say, "where the root leads", there, [
+      "Transfer",
+      "/ethereum-sepolia/",
+      "ethereum-sepolia",
+    ]);
+  });
 
   // ── The start ──────────────────────────────────────────────────────
 

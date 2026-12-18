@@ -1,4 +1,4 @@
-// One transfer at a time for each direction and address, across all tabs of the page.
+// One transfer at a time for each bridge, direction and address, across all tabs of the page.
 //
 // Between the check that nothing is open and the record of a new transfer, the user approves it in
 // a wallet. A second tab would see nothing in that time, and both would take the same number.
@@ -15,7 +15,8 @@ export interface Locks {
 const BUSY = "A wallet is still asking you about a transfer like this. Answer it there first.";
 
 /**
- * Hold the right to make transfers of `kind` to `destination`.
+ * Hold the right to make transfers of `kind` to `destination` on the bridge that `scope` names.
+ * Each bridge counts its transfers itself, so a tab on another bridge is not in the way.
  *
  * Returns at once, as the Hub's popup has to open within the click: wait for `held` before anything
  * is prepared.
@@ -23,12 +24,13 @@ const BUSY = "A wallet is still asking you about a transfer like this. Answer it
  * `held` of the result rejects if another one holds it.
  */
 export function exclusive(
+  scope: string,
   kind: string,
   destination: string,
   locks: Locks | undefined = globalThis.navigator?.locks,
 ): { held: Promise<void>; release: () => void } {
   if (!locks) return { held: Promise.resolve(), release() {} };
-  const name = `nimiq-bridge:${kind}:${destination.replace(/\s/g, "").toLowerCase()}`;
+  const name = `nimiq-bridge:${scope}:${kind}:${destination.replace(/\s/g, "").toLowerCase()}`;
   let release!: () => void;
   const released = new Promise<void>((resolve) => {
     release = resolve;

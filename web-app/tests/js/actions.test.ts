@@ -89,13 +89,13 @@ test("the Hub is called before anything is awaited, or the browser blocks its wi
 test("a lock is signed as the server prepared it, kept, and only then sent", async () => {
   const page = await openPage();
   let kept: TransferRecord[] = [];
-  page.server.answers["POST /api/send/lock"] = () => {
+  page.server.answers["POST /api/polygon/send/lock"] = () => {
     kept = page.store.all();
     return [200, { tx_hash: SIGNED.hash }];
   };
   await page.actions.lock("12.5", ["f1".repeat(32)]);
 
-  assert.deepEqual(page.server.sent("POST /api/prepare/lock"), [
+  assert.deepEqual(page.server.sent("POST /api/polygon/prepare/lock"), [
     { nimiq: SAVINGS, evm: METAMASK, amount: "12.5", ignore: ["f1".repeat(32)] },
   ]);
   assert.deepEqual(page.hub.requests, [
@@ -111,7 +111,7 @@ test("a lock is signed as the server prepared it, kept, and only then sent", asy
       validityStartHeight: 41_208_000,
     },
   ]);
-  assert.deepEqual(page.server.sent("POST /api/send/lock"), [{ transaction: SIGNED.hex }]);
+  assert.deepEqual(page.server.sent("POST /api/polygon/send/lock"), [{ transaction: SIGNED.hex }]);
 
   // Before it was sent, the record was the only copy.
   assert.equal(kept.length, 1);
@@ -158,7 +158,7 @@ test("the Hub gets no lock but the one that the user asked for", async () => {
   for (const [change, reason] of refusals) {
     const name = JSON.stringify(Object.entries(change));
     const page = await openPage();
-    page.server.answers["POST /api/prepare/lock"] = ({ body }) => [
+    page.server.answers["POST /api/polygon/prepare/lock"] = ({ body }) => [
       200,
       { ...preparedLock(body), ...change },
     ];
@@ -171,7 +171,7 @@ test("the Hub gets no lock but the one that the user asked for", async () => {
     assert.match(problem.message, reason, name);
     assert.deepEqual([problem.code, problem.maybeSent], [null, false], name);
     assert.deepEqual(page.store.all(), [], name);
-    assert.deepEqual(page.server.posts, ["POST /api/prepare/lock"], name);
+    assert.deepEqual(page.server.posts, ["POST /api/polygon/prepare/lock"], name);
     closePage();
   }
 });
@@ -210,7 +210,10 @@ test("the Hub gets no release but that of the burn, from the bridge and to the a
   for (const [change, reason] of refusals) {
     const name = JSON.stringify(Object.entries(change));
     const page = await openPage({ records: [readyBurn()] });
-    page.server.answers["POST /api/prepare/release"] = [200, { ...PREPARED_RELEASE, ...change }];
+    page.server.answers["POST /api/polygon/prepare/release"] = [
+      200,
+      { ...PREPARED_RELEASE, ...change },
+    ];
     const releasing = page.actions.redeem(page.store.get("the-burn")!);
     assert.deepEqual(page.hub.asked, ["signBridgeRelease"], name);
     assert.equal(await releasing, false, name);
@@ -219,7 +222,7 @@ test("the Hub gets no release but that of the burn, from the bridge and to the a
     assert.match(problem.message, reason, name);
     assert.deepEqual([problem.code, problem.maybeSent], [null, false], name);
     assert.equal(page.store.get("the-burn")!.redeem, undefined, name);
-    assert.deepEqual(page.server.posts, ["POST /api/prepare/release"], name);
+    assert.deepEqual(page.server.posts, ["POST /api/polygon/prepare/release"], name);
     closePage();
   }
 });
@@ -241,7 +244,7 @@ test("a release is compared with what the record says of its burn, as far as it 
     ];
   for (const [name, known, prepared, may] of rows) {
     const page = await openPage({ records: [{ ...readyBurn(), ...known }] });
-    page.server.answers["POST /api/prepare/release"] = [200, preparedRelease(prepared)];
+    page.server.answers["POST /api/polygon/prepare/release"] = [200, preparedRelease(prepared)];
     assert.equal(await page.actions.redeem(page.store.get("the-burn")!), may, name);
     assert.equal(page.hub.requests.length, may ? 1 : 0, name);
     closePage();
@@ -266,13 +269,13 @@ test("a burn whose record is wrong can be released once the page shows what the 
         records: [{ ...readyBurn(), ...known }],
         connect: [...connect],
       });
-      page.server.answers["GET /api/transfers"] = [
+      page.server.answers["GET /api/polygon/transfers"] = [
         200,
         { transfers: [{ ...onChain, tx_hash: page.store.get("the-burn")!.hash }] },
       ];
       const state = { ...readyBurn().state, ...its, burner: METAMASK, target: SAVINGS };
-      page.server.answers["GET /api/burns/"] = [200, state];
-      page.server.answers["POST /api/prepare/release"] = [200, preparedRelease(its)];
+      page.server.answers["GET /api/polygon/burns/"] = [200, state];
+      page.server.answers["POST /api/polygon/prepare/release"] = [200, preparedRelease(its)];
 
       assert.equal(await page.actions.redeem(page.store.get("the-burn")!), false, what);
       assert.deepEqual(page.hub.requests, [], what);
@@ -295,7 +298,7 @@ test("only a release that does not fit the record makes the page look again", as
   await settle();
   assert.deepEqual(
     page.server.asked.map(({ what }) => what),
-    ["POST /api/prepare/release"],
+    ["POST /api/polygon/prepare/release"],
   );
 });
 
@@ -305,10 +308,10 @@ test("a burn that turns out to be one from another device can be released", asyn
   const page = await openPage({ records: [asked] });
   const elsewhere = { kind: "burn", tx_hash: HASH, nonce: 4, amount_luna: 70_000_000 } as const;
   const transfer = { ...elsewhere, from: METAMASK, to: SAVINGS, own: true, next: true };
-  page.server.answers["GET /api/transfers"] = [200, { transfers: [transfer] }];
+  page.server.answers["GET /api/polygon/transfers"] = [200, { transfers: [transfer] }];
   await page.tracker.lookUp();
   const release = preparedRelease({ amount_luna: 70_000_000 });
-  page.server.answers["POST /api/prepare/release"] = [200, release];
+  page.server.answers["POST /api/polygon/prepare/release"] = [200, release];
   assert.equal(await page.actions.redeem(page.store.get("the-burn")!), true);
   assert.equal(page.store.get("the-burn")!.amount_luna, 70_000_000);
 });
@@ -318,7 +321,7 @@ test("a burn whose place was taken by one from elsewhere is itself again with it
   page.provider.user.eth_sendTransaction = async () => {
     const elsewhere = { kind: "burn", tx_hash: HASH, nonce: 5, amount_luna: 70_000_000 } as const;
     const transfer = { ...elsewhere, from: METAMASK, to: SAVINGS, own: true, next: true };
-    page.server.answers["GET /api/transfers"] = [200, { transfers: [transfer] }];
+    page.server.answers["GET /api/polygon/transfers"] = [200, { transfers: [transfer] }];
     await page.tracker.lookUp();
     assert.equal(page.store.all()[0]!.amount_luna, 70_000_000);
   };
@@ -330,7 +333,7 @@ test("a burn whose place was taken by one from elsewhere is itself again with it
 test("how an address is written does not matter to what the Hub gets", async () => {
   const other = (address: unknown) => String(address).replace(/\s/g, "").toLowerCase();
   const page = await openPage();
-  page.server.answers["POST /api/prepare/lock"] = ({ body }) => {
+  page.server.answers["POST /api/polygon/prepare/lock"] = ({ body }) => {
     const lock = preparedLock(body);
     const [bridge, sender] = [other(lock.bridge), other(lock.sender)];
     const [evm, recipient] = [other(lock.evm_bridge), other(lock.evm_recipient)];
@@ -353,7 +356,7 @@ test("a lock that is not signed leaves nothing", async () => {
   page.hub.user = fail(new Error("Connection was closed"));
   await page.actions.lock("12.5", []);
   assert.deepEqual(page.store.all(), []);
-  assert.deepEqual(page.server.posts, ["POST /api/prepare/lock"]);
+  assert.deepEqual(page.server.posts, ["POST /api/polygon/prepare/lock"]);
   assert.equal(page.actions.getProblem()!.message, "You closed the Nimiq Hub before signing.");
   assert.deepEqual(page.shown, []);
 });
@@ -396,7 +399,7 @@ test("what becomes of a new lock after each answer of the server", async () => {
   ];
   for (const [name, answer, expected] of rows) {
     const page = await openPage();
-    page.server.answers["POST /api/send/lock"] = answer;
+    page.server.answers["POST /api/polygon/send/lock"] = answer;
     assert.equal(await page.actions.lock("12.5", []), true, name);
     const [record, ...others] = page.store.all();
     assert.equal(others.length, 0, name);
@@ -429,9 +432,13 @@ test("what becomes of a lock that is sent again", async () => {
   ];
   for (const [name, answer, expected] of rows) {
     const page = await openPage({ records: [lock({ sent: false, error: "Before." })] });
-    page.server.answers["POST /api/send/lock"] = answer;
+    page.server.answers["POST /api/polygon/send/lock"] = answer;
     await page.actions.resend(page.store.get("the-lock")!);
-    assert.deepEqual(page.server.sent("POST /api/send/lock"), [{ transaction: "00" }], name);
+    assert.deepEqual(
+      page.server.sent("POST /api/polygon/send/lock"),
+      [{ transaction: "00" }],
+      name,
+    );
     const { status, sent, signed, error } = page.store.get("the-lock")!;
     assert.deepEqual({ status, sent, signed, error }, { status: "open", ...expected }, name);
     assert.deepEqual(page.hub.asked, [], name);
@@ -441,7 +448,7 @@ test("what becomes of a lock that is sent again", async () => {
   // The one that took its number is put on the list.
   const page = await openPage({ records: [lock({ sent: false })] });
   const other = strangersLock({ own: true, from: SAVINGS });
-  page.server.answers["POST /api/send/lock"] = [
+  page.server.answers["POST /api/polygon/send/lock"] = [
     409,
     { error: "No.", code: "unfinished", transfers: [other] },
   ];
@@ -459,7 +466,7 @@ test("a burn is kept before its wallet is asked", async () => {
   };
   await page.actions.burn("12.5", ["f2".repeat(32)]);
 
-  assert.deepEqual(page.server.sent("POST /api/prepare/burn"), [
+  assert.deepEqual(page.server.sent("POST /api/polygon/prepare/burn"), [
     { nimiq: SAVINGS, evm: METAMASK, amount: "12.5", ignore: ["f2".repeat(32)] },
   ]);
   assert.deepEqual(page.provider.sent, [
@@ -518,7 +525,10 @@ test("the wallet gets no burn but the one that the user asked for", async () => 
   for (const [change, what] of refusals) {
     const name = JSON.stringify(Object.entries(change));
     const page = await openPage();
-    page.server.answers["POST /api/prepare/burn"] = [200, { ...preparedBurn(own), ...change }];
+    page.server.answers["POST /api/polygon/prepare/burn"] = [
+      200,
+      { ...preparedBurn(own), ...change },
+    ];
     assert.equal(await page.actions.burn("12.5", []), false, name);
     assert.deepEqual(page.provider.asked, [], name);
     const { message, code, maybeSent } = page.actions.getProblem()!;
@@ -539,7 +549,7 @@ test("no honest burn is refused, however its amount and the addresses are writte
   ] as const;
   for (const [amount, luna] of amounts) {
     const page = await openPage();
-    page.server.answers["POST /api/prepare/burn"] = [
+    page.server.answers["POST /api/polygon/prepare/burn"] = [
       200,
       {
         ...preparedBurn({ nimiq: SAVINGS, evm: METAMASK, amount: "1" }),
@@ -582,7 +592,7 @@ test("a declined burn stays if its record stands for another one by then", async
   // The same number, burned from another device, and found on chain while this wallet was asked.
   const page = await openPage();
   const elsewhere = strangersLock({ own: true, kind: "burn", tx_hash: "0b".repeat(32), nonce: 5 });
-  page.server.answers["GET /api/transfers"] = [200, { transfers: [elsewhere] }];
+  page.server.answers["GET /api/polygon/transfers"] = [200, { transfers: [elsewhere] }];
   page.provider.user.eth_sendTransaction = async () => {
     await page.tracker.lookUp();
     throw DECLINED;
@@ -604,10 +614,10 @@ test("a burn is not sent once another one with its number has turned up", async 
     for (const by of ["itself", "hash"]) {
       const name = `${method}, by ${by}`;
       const page = await openPage({ locks: new FakeLocks() });
-      page.server.answers["GET /api/burns/"] = [200, { phase: "confirmed", ...burned }];
+      page.server.answers["GET /api/polygon/burns/"] = [200, { phase: "confirmed", ...burned }];
       page.provider.user[method] = async () => {
         if (by === "hash") return page.actions.find("burn", its.tx_hash);
-        page.server.answers["GET /api/transfers"] = [200, { transfers: [elsewhere] }];
+        page.server.answers["GET /api/polygon/transfers"] = [200, { transfers: [elsewhere] }];
         return page.tracker.lookUp();
       };
       assert.equal(await page.actions.burn("12.5", []), false, name);
@@ -695,7 +705,7 @@ test("the chains are asked at once about what was sent", async () => {
 
   const ready = await openPage({ records: [readyLock()] });
   await ready.actions.redeem(ready.store.get("the-lock")!);
-  assert.equal(ready.server.asked.at(-1)!.what, `GET /api/transactions/evm/${EVM_HASH}`);
+  assert.equal(ready.server.asked.at(-1)!.what, `GET /api/polygon/transactions/evm/${EVM_HASH}`);
 });
 
 test("whatever came of it, the next one in the same direction gets its turn", async () => {
@@ -755,7 +765,7 @@ test("a mint or burn is preparing while the server is asked, and the wallet is a
   const page = await openPage({ records: [readyLock()] });
   const { actions } = page;
   page.provider.user.eth_sendTransaction = forever;
-  const go = holdFirst(page, "POST /api/prepare/mint", [200, PREPARED_MINT]);
+  const go = holdFirst(page, "POST /api/polygon/prepare/mint", [200, PREPARED_MINT]);
   void actions.redeem(page.store.get("the-lock")!);
   await settle();
   assert.deepEqual(actions.getBusy(), { during: "mint", id: "the-lock", preparing: true });
@@ -768,7 +778,7 @@ test("a mint or burn is preparing while the server is asked, and the wallet is a
 
   const burning = await openPage();
   burning.provider.user.eth_sendTransaction = forever;
-  const goBurn = holdFirst(burning, "POST /api/prepare/burn", [
+  const goBurn = holdFirst(burning, "POST /api/polygon/prepare/burn", [
     200,
     preparedBurn({ nimiq: SAVINGS, evm: METAMASK, amount: "1" }),
   ]);
@@ -791,7 +801,7 @@ test("a mint or burn is preparing while the server is asked, and the wallet is a
 test("a hash is looked up beside what a wallet is asked, and neither stops the other", async () => {
   const page = await openPage();
   const { actions } = page;
-  page.server.answers["GET /api/burns/"] = [200, { phase: "releasable", ...THEIR_BURN }];
+  page.server.answers["GET /api/polygon/burns/"] = [200, { phase: "releasable", ...THEIR_BURN }];
   let sign = () => {};
   page.hub.user = () => new Promise<void>((resolve) => (sign = resolve));
   const locking = actions.lock("1", []);
@@ -810,7 +820,10 @@ test("a hash is looked up beside what a wallet is asked, and neither stops the o
 
   // The other way round: the server takes its time, and a lock is made meanwhile.
   const slow = await openPage();
-  const go = holdFirst(slow, "GET /api/burns/", [200, { phase: "releasable", ...THEIR_BURN }]);
+  const go = holdFirst(slow, "GET /api/polygon/burns/", [
+    200,
+    { phase: "releasable", ...THEIR_BURN },
+  ]);
   const finding = slow.actions.find("burn", HASH);
   await settle();
   assert.equal(slow.actions.getBusy(), null);
@@ -828,11 +841,11 @@ test("a hash is looked up beside what a wallet is asked, and neither stops the o
 
 test("a lock of the same number that is found while the Hub asks stops the new one", async () => {
   const page = await openPage();
-  page.server.answers["GET /api/locks/"] = [200, { phase: "mintable", ...FOUND }];
+  page.server.answers["GET /api/polygon/locks/"] = [200, { phase: "mintable", ...FOUND }];
   page.hub.user = () => page.actions.find("lock", HASH);
   assert.equal(await page.actions.lock("1", []), false);
   assert.equal(page.actions.getProblem()!.message, ANOTHER_OPEN);
-  assert.deepEqual(page.server.sent("POST /api/send/lock"), []);
+  assert.deepEqual(page.server.sent("POST /api/polygon/send/lock"), []);
   assert.deepEqual(
     page.store.all().map(({ hash }) => hash),
     [HASH],
@@ -897,7 +910,7 @@ test("what is asked for names its transfer, as soon as there is one", async () =
   };
   page.provider.user.eth_sendTransaction = look;
   page.hub.user = look;
-  page.server.answers["POST /api/send/lock"] = () => {
+  page.server.answers["POST /api/polygon/send/lock"] = () => {
     look();
     return [200, { tx_hash: "x" }];
   };
@@ -987,7 +1000,7 @@ test("a problem says what was asked for, why the wallet failed, and if it may be
 
   // The server's codes are others.
   const page = await openPage();
-  page.server.answers["POST /api/prepare/lock"] = [409, { error: "No.", code: "evm-busy" }];
+  page.server.answers["POST /api/polygon/prepare/lock"] = [409, { error: "No.", code: "evm-busy" }];
   await page.actions.lock("1", []);
   const problem = { during: "lock", code: null, message: "No.", maybeSent: false };
   assert.deepEqual(page.actions.getProblem(), problem);
@@ -1017,7 +1030,7 @@ test("a transfer that another tab opened meanwhile stops a new one", async () =>
   page.hub.user = () => void page.store.add(lock());
   await page.actions.lock("1", []);
   assert.equal(page.actions.getProblem()!.message, ANOTHER_OPEN);
-  assert.deepEqual(page.server.posts, ["POST /api/prepare/lock"]);
+  assert.deepEqual(page.server.posts, ["POST /api/polygon/prepare/lock"]);
   assert.deepEqual(
     page.store.all().map(({ id }) => id),
     ["the-lock"],
@@ -1026,7 +1039,7 @@ test("a transfer that another tab opened meanwhile stops a new one", async () =>
 
   // While the burn is prepared: its wallet is not asked.
   page = await openPage();
-  page.server.answers["POST /api/prepare/burn"] = ({ body }) => {
+  page.server.answers["POST /api/polygon/prepare/burn"] = ({ body }) => {
     page.store.add(burn());
     return [200, preparedBurn(body)];
   };
@@ -1041,13 +1054,13 @@ test("a transfer that another tab opened meanwhile stops a new one", async () =>
 test("a transfer that another device opened stops a new one, and is put on the list", async () => {
   const page = await openPage();
   const theirs = strangersLock({ own: true, from: SAVINGS });
-  page.server.answers["POST /api/prepare/lock"] = [
+  page.server.answers["POST /api/polygon/prepare/lock"] = [
     409,
     { error: "You have an unfinished lock.", code: "unfinished", transfers: [theirs] },
   ];
   await page.actions.lock("1", []);
   assert.equal(page.actions.getProblem()!.message, "You have an unfinished lock.");
-  assert.deepEqual(page.server.sent("POST /api/send/lock"), []);
+  assert.deepEqual(page.server.sent("POST /api/polygon/send/lock"), []);
   const [record] = page.store.all();
   assert.equal(record!.hash, theirs.tx_hash);
   assert.equal(record!.foreign, undefined);
@@ -1070,7 +1083,7 @@ test("transfers that the server names belong to the accounts that were asked abo
     };
     // A new lock, while it is prepared.
     let page = await openPage();
-    page.server.answers["POST /api/prepare/lock"] = answer(page);
+    page.server.answers["POST /api/polygon/prepare/lock"] = answer(page);
     await page.actions.lock("1", []);
     const added = page.store.all();
     assert.deepEqual(
@@ -1083,7 +1096,7 @@ test("transfers that the server names belong to the accounts that were asked abo
 
     // One that is sent again, and is not for the accounts that are connected.
     page = await openPage({ records: [lock({ sent: false })] });
-    page.server.answers["POST /api/send/lock"] = answer(page);
+    page.server.answers["POST /api/polygon/send/lock"] = answer(page);
     await page.actions.resend(page.store.get("the-lock")!);
     const other = page.store.all().find(({ hash }) => hash === own.tx_hash)!;
     assert.deepEqual([other.nimiq, other.evm], [SAVINGS, METAMASK], name);
@@ -1128,7 +1141,7 @@ test("without both wallets nothing is started", async () => {
 test("a mint is sent as the server prepared it, and kept once it is", async () => {
   const page = await openPage({ records: [readyLock({ error: "Before." })] });
   await page.actions.redeem(page.store.get("the-lock")!);
-  assert.deepEqual(page.server.sent("POST /api/prepare/mint"), [
+  assert.deepEqual(page.server.sent("POST /api/polygon/prepare/mint"), [
     { tx_hash: readyLock().hash, evm: METAMASK },
   ]);
   assert.deepEqual(page.provider.sent, [
@@ -1164,7 +1177,10 @@ test("the wallet gets no mint but a mint, on the bridge and from the user's acco
       const name = `${JSON.stringify(Object.entries(change))}, ${foreign}`;
       const page = await openPage({ records: [readyLock({ foreign })] });
       const before = page.store.all();
-      page.server.answers["POST /api/prepare/mint"] = [200, { ...PREPARED_MINT, ...change }];
+      page.server.answers["POST /api/polygon/prepare/mint"] = [
+        200,
+        { ...PREPARED_MINT, ...change },
+      ];
       assert.equal(await page.actions.redeem(page.store.get("the-lock")!), false, name);
       assert.deepEqual(page.provider.asked, [], name);
       const { message, code, maybeSent } = page.actions.getProblem()!;
@@ -1182,7 +1198,7 @@ test("the mint that the bridge tool prepares is sent, however the addresses are 
   const page = await openPage({ records: [readyLock()] });
   const from = METAMASK.toLowerCase();
   const prepared = { chain_id: 137, from, to: BRIDGE.toLowerCase(), data, nonce };
-  page.server.answers["POST /api/prepare/mint"] = [200, prepared];
+  page.server.answers["POST /api/polygon/prepare/mint"] = [200, prepared];
   assert.equal(await page.actions.redeem(page.store.get("the-lock")!), true);
   assert.deepEqual(page.provider.sent, [{ from, to: prepared.to, data, value: "0x0" }]);
 });
@@ -1237,12 +1253,14 @@ test("a release that may have been sent counts as sent, and one that was refused
   ];
   for (const [name, answer, counts] of rows) {
     const page = await openPage({ records: [readyBurn()] });
-    page.server.answers["POST /api/send/release"] = answer;
+    page.server.answers["POST /api/polygon/send/release"] = answer;
     await page.actions.redeem(page.store.get("the-burn")!);
-    assert.deepEqual(page.server.sent("POST /api/prepare/release"), [
+    assert.deepEqual(page.server.sent("POST /api/polygon/prepare/release"), [
       { tx_hash: burn().hash, nimiq: SAVINGS },
     ]);
-    assert.deepEqual(page.server.sent("POST /api/send/release"), [{ transaction: SIGNED.hex }]);
+    assert.deepEqual(page.server.sent("POST /api/polygon/send/release"), [
+      { transaction: SIGNED.hex },
+    ]);
     const { redeem } = page.store.get("the-burn")!;
     assert.equal(redeem?.hash, counts ? SIGNED.hash : undefined, name);
     assert.equal(page.actions.getProblem()?.message, counts ? undefined : "No.", name);
@@ -1259,8 +1277,8 @@ const nextBurn = (phase = "releasable", contested = false): Answer => [
 
 /** The release of number 4 has got into a block, and the record goes on to number 5. */
 async function goOn(page: Awaited<ReturnType<typeof openPage>>, id: string) {
-  page.server.answers["GET /api/burns/"] = nextBurn();
-  page.server.answers["GET /api/transactions/"] = [200, { phase: "included" }];
+  page.server.answers["GET /api/polygon/burns/"] = nextBurn();
+  page.server.answers["GET /api/polygon/transactions/"] = [200, { phase: "included" }];
   await page.tracker.follow(id);
   const { nonce, amount_luna: luna } = page.store.get(id)!;
   assert.deepEqual([nonce, luna], [5, 70_000]);
@@ -1301,13 +1319,13 @@ test("a release whose answer is slow says nothing of the next burn", async () =>
       const what = `${name}, ${record.foreign ? "a stranger's" : "own"}, ${record.nonce}`;
       const page = await openPage({ locks: new FakeLocks(), records: [record] });
       const sending = pause();
-      page.server.answers["POST /api/send/release"] = async () => {
+      page.server.answers["POST /api/polygon/send/release"] = async () => {
         await sending.wait();
         return answer;
       };
       const releasing = page.actions.redeem(record);
       await settle();
-      assert.deepEqual(page.server.sent("POST /api/send/release").length, 1, what);
+      assert.deepEqual(page.server.sent("POST /api/polygon/send/release").length, 1, what);
       await goOn(page, record.id);
       const before = page.store.get(record.id);
       page.server.asked = [];
@@ -1319,12 +1337,16 @@ test("a release whose answer is slow says nothing of the next burn", async () =>
       const { state_at: __, ...was } = before!;
       assert.deepEqual(kept, was, what);
       const asked = page.server.asked.map((one) => one.what);
-      assert.equal(asked.filter((one) => one.startsWith("GET /api/burns/")).length, 1, what);
+      assert.equal(
+        asked.filter((one) => one.startsWith("GET /api/polygon/burns/")).length,
+        1,
+        what,
+      );
 
       // The next one is released like any other.
       const its = { nonce: 5, amount_luna: 70_000 };
-      page.server.answers["POST /api/prepare/release"] = [200, preparedRelease(its)];
-      page.server.answers["POST /api/send/release"] = [200, {}];
+      page.server.answers["POST /api/polygon/prepare/release"] = [200, preparedRelease(its)];
+      page.server.answers["POST /api/polygon/send/release"] = [200, {}];
       assert.equal(await page.actions.redeem(page.store.get(record.id)!), true, what);
       assert.equal(page.store.get(record.id)!.redeem!.hash, SIGNED.hash, what);
       closePage();
@@ -1346,7 +1368,7 @@ test("a release that is signed again while the first one gets through says nothi
         if (!answer) throw closed;
       };
       let atSend: unknown;
-      page.server.answers["POST /api/send/release"] = () => {
+      page.server.answers["POST /api/polygon/send/release"] = () => {
         atSend = saysOf(page, record.id).news;
         return answer!;
       };
@@ -1367,7 +1389,7 @@ test("a release that is signed again while the first one gets through says nothi
 test("a next burn that somebody else's took the number of is unclear, not received", async () => {
   const page = await openPage({ records: [readyBurn()] });
   const sending = pause();
-  page.server.answers["POST /api/send/release"] = async () => {
+  page.server.answers["POST /api/polygon/send/release"] = async () => {
     await sending.wait();
     return [200, {}];
   };
@@ -1378,7 +1400,7 @@ test("a next burn that somebody else's took the number of is unclear, not receiv
   await releasing;
   await settle();
   // The transactions that the server is asked about are all included, as that of number 4 is.
-  page.server.answers["GET /api/burns/"] = nextBurn("redeemed", true);
+  page.server.answers["GET /api/polygon/burns/"] = nextBurn("redeemed", true);
   await page.tracker.follow("the-burn");
   assert.equal(page.store.get("the-burn")!.status, "contested");
   const { state, number } = saysOf(page, "the-burn");
@@ -1471,7 +1493,7 @@ test("a stranger's transfer with the number of one's own is not redeemed", async
     page = await openPage({ records: [strangers[kind]] });
     const { nonce, hash, amount_luna } = own[kind];
     const mine = { kind, tx_hash: hash, nonce, amount_luna, from: "", to: "", own: true };
-    page.server.answers["GET /api/transfers"] = [200, { transfers: [mine] }];
+    page.server.answers["GET /api/polygon/transfers"] = [200, { transfers: [mine] }];
     await page.actions.redeem(strangers[kind]);
     nothingSent(page);
     assert.deepEqual(
@@ -1482,7 +1504,7 @@ test("a stranger's transfer with the number of one's own is not redeemed", async
 
     // Whatever has another number does not matter.
     page = await openPage({ records: [strangers[kind]] });
-    page.server.answers["GET /api/transfers"] = [
+    page.server.answers["GET /api/polygon/transfers"] = [
       200,
       { transfers: [{ ...mine, nonce: nonce! + 1 }] },
     ];
@@ -1498,7 +1520,7 @@ test("a transfer does not clash with itself, if its own maker has taken it on", 
   const page = await openPage({ records: [THEIRS.lock] });
   const { hash, nonce } = THEIRS.lock;
   const same = strangersLock({ own: true, from: SAVINGS, tx_hash: hash!, nonce: nonce! });
-  page.server.answers["GET /api/transfers"] = [200, { transfers: [same] }];
+  page.server.answers["GET /api/polygon/transfers"] = [200, { transfers: [same] }];
   await page.actions.redeem(THEIRS.lock);
   assert.equal(page.actions.getProblem(), null);
   assert.ok(page.store.get("theirs")!.redeem);
@@ -1507,7 +1529,7 @@ test("a transfer does not clash with itself, if its own maker has taken it on", 
 test("a stranger's transfer is not redeemed while the server cannot say what is open", async () => {
   const theirs = readyLock({ foreign: true, nimiq: STRANGER });
   const page = await openPage({ records: [theirs] });
-  page.server.answers["GET /api/transfers"] = "offline";
+  page.server.answers["GET /api/polygon/transfers"] = "offline";
   await page.actions.redeem(theirs);
   assert.equal(page.actions.getProblem()!.message, "The server cannot be reached.");
 });
@@ -1600,7 +1622,7 @@ test("a stranger's transfer is not redeemed while one of one's own is made", asy
 
 test("the turn for a stranger's transfer is given back, and not before the outcome is kept", async () => {
   type Page = Awaited<ReturnType<typeof openPage>>;
-  const send = "POST /api/send/release";
+  const send = "POST /api/polygon/send/release";
   const rows: ["lock" | "burn", string, (page: Page) => unknown][] = [
     ["lock", "success", () => {}],
     ["lock", "declined", (page) => (page.provider.user.eth_sendTransaction = fail(DECLINED))],
@@ -1608,7 +1630,7 @@ test("the turn for a stranger's transfer is given back, and not before the outco
     [
       "lock",
       "not prepared",
-      (page) => (page.server.answers["POST /api/prepare/mint"] = [400, { error: "No." }]),
+      (page) => (page.server.answers["POST /api/polygon/prepare/mint"] = [400, { error: "No." }]),
     ],
     ["burn", "success", () => {}],
     ["burn", "declined", (page) => (page.hub.user = fail(new Error("Connection was closed")))],
@@ -1702,7 +1724,7 @@ test("a transfer that is gone when its mint or release comes back is put on the 
       if (error) throw error;
     };
     page.provider.user.eth_sendTransaction = empty;
-    page.server.answers["POST /api/send/release"] = () => {
+    page.server.answers["POST /api/polygon/send/release"] = () => {
       empty();
       return [200, { tx_hash: SIGNED.hash }];
     };
@@ -1736,7 +1758,7 @@ test("a wallet that was disconnected meanwhile is asked for, and nothing is sent
   const message = "Your EVM wallet is not connected any more. Connect it and try again.";
   for (const kind of ["burn", "mint"] as const) {
     const page = await openPage({ records: kind === "mint" ? [readyLock()] : [] });
-    const what = `POST /api/prepare/${kind}`;
+    const what = `POST /api/polygon/prepare/${kind}`;
     const prepared = page.server.answers[what]!;
     page.server.answers[what] = (asked) => {
       page.session.disconnectEvm();
@@ -1784,7 +1806,7 @@ test("a lock that is gone while it is sent is back, with what was signed", async
   for (const [name, answer, expected] of rows) {
     for (const again of [false, true]) {
       const page = await openPage({ records: again ? [lock({ sent: false })] : [] });
-      page.server.answers["POST /api/send/lock"] = () => {
+      page.server.answers["POST /api/polygon/send/lock"] = () => {
         page.store.remove(page.store.all()[0]!.id);
         return answer;
       };
@@ -1825,13 +1847,13 @@ test("a transfer that is gone, and was found on chain again meanwhile, is listed
     const page = await openPage({ records: what === "mint" ? [readyLock()] : [] });
     const found = async () => {
       page.store.remove(page.store.all()[0]!.id);
-      page.server.answers["GET /api/transfers"] = [200, { transfers: [chain[what]] }];
+      page.server.answers["GET /api/polygon/transfers"] = [200, { transfers: [chain[what]] }];
       await page.tracker.lookUp();
       await settle();
       if (error) throw error;
     };
     page.provider.user.eth_sendTransaction = found;
-    page.server.answers["POST /api/send/lock"] = async () => {
+    page.server.answers["POST /api/polygon/send/lock"] = async () => {
       await found();
       return [200, { tx_hash: "x" }];
     };
@@ -1845,7 +1867,7 @@ test("a transfer that is gone, and was found on chain again meanwhile, is listed
     assert.deepEqual({ ...all, ...expected }, all, name);
     // The page goes on with the one that is there.
     assert.equal(page.shown.at(-1), record!.id, name);
-    const state = `GET /api/${chain[what].kind}s/${chain[what].tx_hash}`;
+    const state = `GET /api/polygon/${chain[what].kind}s/${chain[what].tx_hash}`;
     // Once as it was found, and again as it was sent.
     const asked = page.server.asked.filter(({ what: asked }) => asked === state);
     assert.equal(asked.length, error ? 1 : 2, name);
@@ -1854,9 +1876,9 @@ test("a transfer that is gone, and was found on chain again meanwhile, is listed
 
   // What was found has the hash of the lock, so nothing is lost if the store fails then.
   const page = await openPage();
-  page.server.answers["POST /api/send/lock"] = async () => {
+  page.server.answers["POST /api/polygon/send/lock"] = async () => {
     page.store.remove(page.store.all()[0]!.id);
-    page.server.answers["GET /api/transfers"] = [200, { transfers: [chain.lock] }];
+    page.server.answers["GET /api/polygon/transfers"] = [200, { transfers: [chain.lock] }];
     await page.tracker.lookUp();
     breakStore(page);
     return [200, { tx_hash: "x" }];
@@ -1869,7 +1891,10 @@ test("a burn that another tab found by its hash before the wallet named it is li
   const page = await openPage({ locks: new FakeLocks() });
   const other = await openPage({ locks: new FakeLocks(), beside: page });
   const state = { phase: "pending", nonce: 5, amount_luna: 1_250_000 };
-  page.server.answers["GET /api/burns/"] = [200, { ...state, burner: METAMASK, target: SAVINGS }];
+  page.server.answers["GET /api/polygon/burns/"] = [
+    200,
+    { ...state, burner: METAMASK, target: SAVINGS },
+  ];
   let found = "";
   page.provider.user.eth_sendTransaction = async () => {
     found = await other.actions.find("burn", EVM_HASH);
@@ -2040,7 +2065,7 @@ test("a burn whose record ended as another one is open again, and only about its
       sent: true,
     });
     // The chain is asked about this one.
-    assert.ok(page.server.asked.some(({ what }) => what === `GET /api/burns/${EVM_HASH}`));
+    assert.ok(page.server.asked.some(({ what }) => what === `GET /api/polygon/burns/${EVM_HASH}`));
     closePage();
   }
 
@@ -2056,7 +2081,7 @@ test("a burn that was found on its own does not take the record of another one",
   const page = await openPage();
   const first = strangersLock({ kind: "burn", own: true, tx_hash: "0b".repeat(32), nonce: 5 });
   const second = { ...first, tx_hash: EVM_HASH, nonce: 6 };
-  page.server.answers["GET /api/transfers"] = [200, { transfers: [first, second] }];
+  page.server.answers["GET /api/polygon/transfers"] = [200, { transfers: [first, second] }];
   page.provider.user.eth_sendTransaction = () => page.tracker.lookUp();
   await page.actions.burn("1", []);
   const hashes = page.store.all().map(({ hash }) => hash);
@@ -2071,7 +2096,7 @@ test("a lock that was turned down says so, if its record is gone", async () => {
     [true, "spent"],
   ] as const) {
     const page = await openPage({ records: again ? [lock({ sent: false })] : [] });
-    page.server.answers["POST /api/send/lock"] = () => {
+    page.server.answers["POST /api/polygon/send/lock"] = () => {
       page.store.remove(page.store.all()[0]!.id);
       return [409, { error: "The node says no.", code }];
     };
@@ -2153,7 +2178,7 @@ test("a burn that was sent, but cannot be stored, is told with its hash and stay
 
   // And it is found on chain.
   const onChain = strangersLock({ own: true, kind: "burn", tx_hash: EVM_HASH, nonce: 5 });
-  page.server.answers["GET /api/transfers"] = [200, { transfers: [onChain] }];
+  page.server.answers["GET /api/polygon/transfers"] = [200, { transfers: [onChain] }];
   await page.tracker.lookUp();
   assert.deepEqual(
     page.store.all().map(({ id, hash }) => [id, hash]),
@@ -2232,7 +2257,7 @@ test("the hash of what could not be stored goes with the next transfer, or once 
   // Found by that very hash.
   page = await openUnkept();
   page.mend();
-  page.server.answers["GET /api/burns/"] = [
+  page.server.answers["GET /api/polygon/burns/"] = [
     200,
     { phase: "pending", burner: METAMASK, target: SAVINGS, nonce: 5, amount_luna: 100_000 },
   ];
@@ -2258,8 +2283,11 @@ test("the hash of what could not be stored stays until something else was sent",
   for (const [name, answer, act, gone] of rows) {
     const page = await openUnkept();
     page.mend();
-    page.server.answers["GET /api/locks/"] = [200, { phase: "pending", ...FOUND, nonce: 4 }];
-    page.server.answers["POST /api/send/lock"] = answer;
+    page.server.answers["GET /api/polygon/locks/"] = [
+      200,
+      { phase: "pending", ...FOUND, nonce: 4 },
+    ];
+    page.server.answers["POST /api/polygon/send/lock"] = answer;
     await act(page);
     assert.equal(page.store.all().length, 2, name);
     const told = gone ? null : unkept("burn", EVM_HASH);
@@ -2288,7 +2316,7 @@ test("a release that fails while the next burn is shown keeps the hash of what c
       await signing.wait();
       if (!answer) throw new Error("Connection was closed");
     };
-    if (answer) page.server.answers["POST /api/send/release"] = answer;
+    if (answer) page.server.answers["POST /api/polygon/send/release"] = answer;
     const releasing = page.actions.redeem(page.store.get("the-burn")!);
     await settle();
     await goOn(page, "the-burn");
@@ -2327,7 +2355,7 @@ test("the hash of what could not be stored goes once its transfer has ended, and
     page.provider.user.eth_sendTransaction = () => {
       mend = breakStore(page);
     };
-    page.server.answers["POST /api/send/release"] = () => {
+    page.server.answers["POST /api/polygon/send/release"] = () => {
       mend = breakStore(page);
       return [200, { tx_hash: "x" }];
     };
@@ -2348,7 +2376,7 @@ test("the hash of what could not be stored goes once its transfer has ended, and
 test("the hash of what could not be stored goes with its transfer, under whichever id that is", async () => {
   const page = await openPage();
   let mend = () => {};
-  page.server.answers["POST /api/send/lock"] = () => {
+  page.server.answers["POST /api/polygon/send/lock"] = () => {
     page.store.remove(page.store.all()[0]!.id);
     mend = breakStore(page);
     return [200, { tx_hash: "x" }];
@@ -2450,7 +2478,7 @@ test("a mint or release that was sent, but cannot be stored, is told with its ha
     page.provider.user.eth_sendTransaction = () => {
       mend = breakStore(page);
     };
-    page.server.answers["POST /api/send/release"] = () => {
+    page.server.answers["POST /api/polygon/send/release"] = () => {
       mend = breakStore(page);
       return answer;
     };
@@ -2501,7 +2529,7 @@ test("a lock that was sent loses nothing if the store fails, unless its record i
     for (const gone of [false, true]) {
       const page = await openPage();
       let mend = () => {};
-      page.server.answers["POST /api/send/lock"] = () => {
+      page.server.answers["POST /api/polygon/send/lock"] = () => {
         if (gone) page.store.remove(page.store.all()[0]!.id);
         mend = breakStore(page);
         return answer;
@@ -2533,7 +2561,7 @@ test("a refusal is told even if the store fails", async () => {
   const other = strangersLock({ own: true, from: SAVINGS });
   // Before it is signed: the server names the one that is open.
   let page = await openPage();
-  page.server.answers["POST /api/prepare/lock"] = () => {
+  page.server.answers["POST /api/polygon/prepare/lock"] = () => {
     breakStore(page);
     return [409, { error: "You have an unfinished lock.", transfers: [other] }];
   };
@@ -2545,7 +2573,7 @@ test("a refusal is told even if the store fails", async () => {
   // When it is sent.
   for (const again of [false, true]) {
     page = await openPage({ records: again ? [lock({ sent: false })] : [] });
-    page.server.answers["POST /api/send/lock"] = () => {
+    page.server.answers["POST /api/polygon/send/lock"] = () => {
       breakStore(page);
       return [409, { error: "No.", code: "unfinished", transfers: [other] }];
     };
@@ -2558,7 +2586,7 @@ test("a refusal is told even if the store fails", async () => {
 
   // A clash with one's own from another device.
   page = await openPage({ records: [{ ...THEIRS.lock, nonce: other.nonce }] });
-  page.server.answers["GET /api/transfers"] = () => {
+  page.server.answers["GET /api/polygon/transfers"] = () => {
     breakStore(page);
     return [200, { transfers: [other] }];
   };
@@ -2575,7 +2603,7 @@ test("a stranger's transfer that is being redeemed says so, also if the page is 
       atFirst = page.store.get("theirs")!.maybe_redeemed;
     };
     page.provider.user.eth_sendTransaction = forever;
-    page.server.answers["POST /api/send/release"] = () => {
+    page.server.answers["POST /api/polygon/send/release"] = () => {
       atFirst = page.store.get("theirs")!.maybe_redeemed;
       return new Promise(() => {});
     };
@@ -2605,7 +2633,7 @@ test("once it is certain that nothing was redeemed, the record says what it said
     [
       "burn",
       "refused",
-      (page) => (page.server.answers["POST /api/send/release"] = [400, { error: "No." }]),
+      (page) => (page.server.answers["POST /api/polygon/send/release"] = [400, { error: "No." }]),
     ],
   ];
   for (const [kind, name, prepare] of rows) {
@@ -2672,7 +2700,7 @@ test("a stranger's transfer is not redeemed if that cannot be noted first", asyn
     ];
     for (const [name, change, message] of rows) {
       const page = await openPage({ records: [THEIRS[kind]] });
-      const what = `POST /api/prepare/${kind === "lock" ? "mint" : "release"}`;
+      const what = `POST /api/polygon/prepare/${kind === "lock" ? "mint" : "release"}`;
       const prepared = page.server.answers[what] as Answer;
       page.server.answers[what] = () => {
         change(page);
@@ -2710,7 +2738,7 @@ test("a stranger's transfer is not sent once one's own with its number is known"
         const name = `${kind}, ${at}, ${tabs} tabs`;
         const page = await openPage({ locks: new FakeLocks(), records: [THEIRS[kind]] });
         const { wait, go } = pause();
-        const what = `POST /api/prepare/${kind === "lock" ? "mint" : "release"}`;
+        const what = `POST /api/polygon/prepare/${kind === "lock" ? "mint" : "release"}`;
         const prepared = page.server.answers[what] as Answer;
         if (at === "hub") page.hub.user = wait;
         else
@@ -2724,7 +2752,7 @@ test("a stranger's transfer is not sent once one's own with its number is known"
         assert.deepEqual(page.server.posts, [what], name);
 
         // It was made on another device, and is on chain now.
-        page.server.answers["GET /api/transfers"] = [200, { transfers: [own] }];
+        page.server.answers["GET /api/polygon/transfers"] = [200, { transfers: [own] }];
         await other.tracker.lookUp();
         assert.equal(page.store.all().length, 2, name);
         go();
@@ -2748,7 +2776,7 @@ test("a stranger's mint is stopped by what is found while its wallet unlocks or 
     [
       "one's own is found",
       (page) => {
-        page.server.answers["GET /api/transfers"] = [200, { transfers: [own] }];
+        page.server.answers["GET /api/polygon/transfers"] = [200, { transfers: [own] }];
         return page.tracker.lookUp();
       },
       clash,
@@ -2798,7 +2826,7 @@ test("a release is not sent if its transfer changed while the Hub was open", asy
     page.hub.user = () => void page.store.patch("theirs", changes);
     await page.actions.redeem(THEIRS.burn);
     assert.equal(page.actions.getProblem()!.message, message, name);
-    assert.deepEqual(page.server.sent("POST /api/send/release"), [], name);
+    assert.deepEqual(page.server.sent("POST /api/polygon/send/release"), [], name);
     assert.equal(page.store.get("theirs")!.maybe_redeemed, undefined, name);
     closePage();
   }
@@ -2809,7 +2837,7 @@ test("one's own transfer is not marked: redeeming it twice costs nothing", async
   const seen: unknown[] = [];
   page.provider.user.eth_sendTransaction = () =>
     void seen.push(page.store.get("the-lock")!.maybe_redeemed);
-  page.server.answers["POST /api/send/release"] = () => {
+  page.server.answers["POST /api/polygon/send/release"] = () => {
     seen.push(page.store.get("the-burn")!.maybe_redeemed);
     return [200, {}];
   };
@@ -2824,7 +2852,7 @@ test("an account that is disconnected right after the click does not confuse the
   page.session.disconnectNimiq();
   await redeeming;
   assert.equal(page.actions.getProblem(), null);
-  const { query } = page.server.asked.find(({ what }) => what === "GET /api/transfers")!;
+  const { query } = page.server.asked.find(({ what }) => what === "GET /api/polygon/transfers")!;
   assert.deepEqual(query, { nimiq: SAVINGS, evm: METAMASK });
 });
 
@@ -2919,7 +2947,7 @@ test("a dismissal never rejects, and needs no address", async () => {
 
 test("a transfer is found by its hash, and whose it is", async () => {
   const page = await openPage();
-  page.server.answers["GET /api/locks/"] = [200, { phase: "mintable", ...FOUND }];
+  page.server.answers["GET /api/polygon/locks/"] = [200, { phase: "mintable", ...FOUND }];
   const id = await page.actions.find("lock", ` 0x${HASH.toUpperCase()} `);
   assert.deepEqual(page.shown, []);
   const { created_at: created, ...record } = page.store.get(id)!;
@@ -2947,7 +2975,7 @@ test("a transfer is found by its hash, and whose it is", async () => {
   closePage();
 
   const burns = await openPage();
-  burns.server.answers["GET /api/burns/"] = [
+  burns.server.answers["GET /api/polygon/burns/"] = [
     200,
     { phase: "releasable", burner: STRANGER_EVM, target: SAVINGS, nonce: 4, amount_luna: 6 },
   ];
@@ -2982,7 +3010,7 @@ const THEIRS_ON_CHAIN: Answer = [
 test("a look at the chain does not write over what another tab did meanwhile", async () => {
   const off = { ...THEIRS.lock, status: "dismissed", finished_at: 5 } as const;
   const page = await openPage({ locks: new FakeLocks(), records: [off] });
-  const go = holdFirst(page, "GET /api/locks/", THEIRS_ON_CHAIN);
+  const go = holdFirst(page, "GET /api/polygon/locks/", THEIRS_ON_CHAIN);
   const finding = page.actions.find("lock", off.hash!);
   await settle();
 
@@ -3009,11 +3037,11 @@ test("a transfer that is found on chain while its hash is looked up is listed on
     [200, { phase: "unknown", head: 9 }],
   ] as Answer[]) {
     const page = await openPage();
-    const go = holdFirst(page, "GET /api/locks/", answer);
+    const go = holdFirst(page, "GET /api/polygon/locks/", answer);
     const finding = page.actions.find("lock", HASH);
     await settle();
     const own = strangersLock({ own: true, from: SAVINGS, tx_hash: HASH });
-    page.server.answers["GET /api/transfers"] = [200, { transfers: [own] }];
+    page.server.answers["GET /api/polygon/transfers"] = [200, { transfers: [own] }];
     await page.tracker.lookUp();
     const [known] = page.store.all();
     assert.equal(known!.hash, HASH);
@@ -3040,7 +3068,7 @@ test("a transfer that was off the list is only opened again", async () => {
     state_at: 250,
   } as const;
   const page = await openPage({ records: [{ ...before, late: [...before.late] }] });
-  page.server.answers["GET /api/locks/"] = THEIRS_ON_CHAIN;
+  page.server.answers["GET /api/polygon/locks/"] = THEIRS_ON_CHAIN;
   await page.actions.take(strangersLock({ tx_hash: before.hash! }));
   const after = page.store.get("theirs")!;
   assert.deepEqual([after.status, after.finished_at, after.error], ["open", null, null]);
@@ -3065,7 +3093,7 @@ test("a transfer that was off the list is only opened again", async () => {
   // An old record may lack its addresses, and could not be redeemed without.
   const { evm: _, nonce: __, ...old } = before;
   const bare = await openPage({ records: [{ ...old, late: [] }] });
-  bare.server.answers["GET /api/locks/"] = THEIRS_ON_CHAIN;
+  bare.server.answers["GET /api/polygon/locks/"] = THEIRS_ON_CHAIN;
   await bare.actions.take(strangersLock({ tx_hash: before.hash! }));
   const filled = bare.store.get("theirs")!;
   assert.deepEqual([filled.evm, filled.nonce, filled.nimiq], [METAMASK, 7, STRANGER]);
@@ -3076,7 +3104,7 @@ test("what a transfer is comes from the chain, not from a record with its hash",
   const wrong = { evm: STRANGER_EVM, nonce: 1, amount_luna: 2 };
   const off = { id: "known", hash: HASH, status: "dismissed" } as const;
   const page = await openPage({ records: [burn({ ...off, ...wrong })] });
-  page.server.answers["GET /api/burns/"] = [200, said];
+  page.server.answers["GET /api/polygon/burns/"] = [200, said];
   assert.equal(await page.actions.find("burn", HASH), "known");
   const { evm, nimiq, nonce, amount_luna: luna, foreign, status } = page.store.get("known")!;
   assert.deepEqual([evm, nimiq, nonce, luna], [METAMASK, SAVINGS, 5, 6]);
@@ -3089,7 +3117,7 @@ test("a known record with that hash, but for another address, is another transfe
   for (const status of ["open", "done", "dismissed"] as const) {
     const other = burn({ id: "other", hash: HASH, nimiq: STRANGER, nonce: 1, status });
     const page = await openPage({ records: [other] });
-    page.server.answers["GET /api/burns/"] = [200, said];
+    page.server.answers["GET /api/polygon/burns/"] = [200, said];
     const id = await page.actions.find("burn", HASH);
     assert.notEqual(id, "other", status);
     assert.deepEqual(page.shown, [], status);
@@ -3112,7 +3140,7 @@ test("a transfer taken on by another account of the user is a stranger's, and th
   ] as const) {
     const off = { ...THEIRS.lock, foreign: was, status: "dismissed" } as const;
     const page = await openPage({ records: [off] });
-    page.server.answers["GET /api/locks/"] = [200, { phase: "mintable", ...FOUND, sender }];
+    page.server.answers["GET /api/polygon/locks/"] = [200, { phase: "mintable", ...FOUND, sender }];
     await page.actions.find("lock", off.hash!);
     assert.equal(page.store.get("theirs")!.foreign, !was);
     closePage();
@@ -3137,7 +3165,7 @@ test("a hash that leads to nothing says why, to the one who asked", async () => 
   for (const [name, hash, state, reason] of rows) {
     const records = name === "of one's own number" ? [lock()] : [];
     const page = await openPage({ records });
-    page.server.answers["GET /api/locks/"] = [200, state];
+    page.server.answers["GET /api/polygon/locks/"] = [200, state];
     await assert.rejects(page.actions.find("lock", hash), reason, name);
     assert.equal(page.actions.getProblem(), null, name);
     assert.equal(page.actions.getBusy(), null, name);
@@ -3150,7 +3178,7 @@ test("a hash that leads to nothing says why, to the one who asked", async () => 
 test("a stranger's transfer is taken on from the list, or the page says why not", async () => {
   const page = await openPage();
   const theirs = strangersLock();
-  page.server.answers["GET /api/transfers"] = [
+  page.server.answers["GET /api/polygon/transfers"] = [
     200,
     { transfers: [theirs, strangersLock({ tx_hash: "f3".repeat(32), next: false })] },
   ];
@@ -3162,7 +3190,10 @@ test("a stranger's transfer is taken on from the list, or the page says why not"
   assert.equal(problem.during, "find");
   assert.equal(problem.message, "That transaction is not on chain, or not yet.");
 
-  page.server.answers["GET /api/locks/"] = [200, { phase: "mintable", ...FOUND, sender: STRANGER }];
+  page.server.answers["GET /api/polygon/locks/"] = [
+    200,
+    { phase: "mintable", ...FOUND, sender: STRANGER },
+  ];
   await page.actions.take(theirs);
   const [record] = page.store.all();
   assert.equal(record!.foreign, true);

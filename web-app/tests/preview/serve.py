@@ -3,7 +3,9 @@
     python tests/preview/serve.py [--port 8099]
 
 The page is served by the real ``create_app``, so with the real headers and files. ``/?state=W5-again``
-adds one script tag, for ``seed.js``, before the page's own, which puts the page into that state.
+adds one script tag, for ``seed.js``, before the page's own, which puts the page into that state. The
+page goes on from there to the bridge of the state, ``/polygon/?state=W5-again``, as it does from the
+root of a real server.
 Only here: nothing of this ships, and it listens on 127.0.0.1 only.
 """
 
@@ -11,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import re
 import subprocess
 import tempfile
 from pathlib import Path
@@ -47,6 +50,9 @@ evm_oracle_start_block = 1234
 
 SEED = '<script src="/preview/seed.js"></script>\n'
 
+#: Where the page is: at the root, and at the name of each bridge.
+PAGE = re.compile(r"/(?:[a-z-]+/)?")
+
 
 class DormantService(BridgeService):
     """A service that reads nothing, as nothing answers."""
@@ -57,8 +63,9 @@ class DormantService(BridgeService):
 
 @web.middleware
 async def seeded(request: web.Request, handler: Handler) -> web.StreamResponse:
-    """The page with the seed in front of its own scripts, if a state is asked for."""
-    if request.path != "/" or "state" not in request.query:
+    """The page with the seed in front of its own scripts, if a state is asked for: at the root,
+    which goes on to the state's bridge, and at any bridge's name."""
+    if not PAGE.fullmatch(request.path) or "state" not in request.query:
         return await handler(request)
     page = (request.app[STATIC] / "index.html").read_text(encoding="utf-8")
     # In the head: before the page's module script, which runs once the document is read.
@@ -82,14 +89,20 @@ async def states_json(request: web.Request) -> web.Response:
     return web.Response(text=done.stdout, content_type="application/json")
 
 
+async def any_bridge(request: web.Request) -> web.StreamResponse:
+    """The page, at the name of whatever bridge a state is on: seed.js answers for it."""
+    return web.FileResponse(request.app[STATIC] / "index.html")
+
+
 def build_app(directory: Path) -> web.Application:
     config_file = directory / "config.toml"
     config_file.write_text(CONFIG)
     config = load_config(config_file)
-    app = create_app(config, service=DormantService(config))
+    app = create_app([config], services={config.name: DormantService(config)})
     app.middlewares.append(seeded)
     app.router.add_get("/preview/seed.js", seed_js)
     app.router.add_get("/preview/states.json", states_json)
+    app.router.add_get("/{bridge:[a-z-]+}/", any_bridge)
     return app
 
 

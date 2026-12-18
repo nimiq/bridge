@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 from bridge_tool.config import BridgeConfig
 
-from bridge_web_app.config import WebConfig, load_config
+from bridge_web_app.config import WebConfig, load_config, load_configs
 
 NIMIQ_KEY = "0x" + "11" * 32
 EVM_KEY = "0x" + "22" * 32
@@ -44,6 +44,17 @@ evm_bridge_address = "{EVM_BRIDGE_ADDRESS}"
 evm_oracle_start_block = {EVM_ORACLE_START_BLOCK}
 """
 
+# A second bridge of the same network, on Ethereum Sepolia.
+SEPOLIA_BRIDGE_ADDRESS = "NQ07 0000 0000 0000 0000 0000 0000 0000 0000"
+SEPOLIA_EVM_BRIDGE_ADDRESS = "0x742D35CC6634c0532925A3b844BC9E7595F0BEb0"
+SEPOLIA_TOML = (
+    CONFIG_TOML.replace(
+        'network_id = "testnet"', 'network_id = "testnet"\nevm_chain = "ethereum-sepolia"'
+    )
+    .replace(BRIDGE_ADDRESS, SEPOLIA_BRIDGE_ADDRESS)
+    .replace(EVM_BRIDGE_ADDRESS, SEPOLIA_EVM_BRIDGE_ADDRESS)
+)
+
 
 @pytest.fixture
 def config_file(tmp_path: Path) -> Path:
@@ -51,6 +62,20 @@ def config_file(tmp_path: Path) -> Path:
     path = tmp_path / "config.toml"
     path.write_text(CONFIG_TOML)
     return path
+
+
+@pytest.fixture
+def sepolia_file(tmp_path: Path) -> Path:
+    """The configuration of a second bridge, on Ethereum Sepolia."""
+    path = tmp_path / "sepolia.toml"
+    path.write_text(SEPOLIA_TOML)
+    return path
+
+
+@pytest.fixture
+def web_configs(config_file: Path, sepolia_file: Path) -> list[WebConfig]:
+    """Two bridges of one network, the one on Amoy first."""
+    return load_configs([config_file, sepolia_file])
 
 
 @pytest.fixture

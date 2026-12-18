@@ -9,6 +9,7 @@ import type { TrackerEvent } from "../../frontend/src/tracker.ts";
 import type {
   Balances,
   Chain,
+  Config,
   Session,
   Status,
   Transfer,
@@ -112,6 +113,7 @@ function stage({
   welcomed?: boolean;
   wallets?: WalletChoice[];
   phone?: boolean;
+  config?: Config;
 } = {}) {
   const world = {
     session: { ...session },
@@ -124,6 +126,8 @@ function stage({
     unkept: null as Problem | null,
     wallets: more.wallets ?? [wallet("io.metamask", "MetaMask")],
     remembered: null as string | null,
+    /** How many transfers the browser has open on other bridges, by their scopes. */
+    elsewhere: {} as Record<string, number>,
     now: NOW,
   };
   const calls: unknown[][] = [];
@@ -165,8 +169,9 @@ function stage({
   for (const record of [...records].reverse()) store.add(record);
 
   const parts: Parts = {
-    config: CONFIG,
+    config: more.config ?? CONFIG,
     store,
+    openElsewhere: (scope) => world.elsewhere[scope] ?? 0,
     session: {
       getSession: () => world.session,
       getBalances: () => world.balances,
@@ -1399,6 +1404,7 @@ function stateOn(page: Page) {
   const state = createState({
     config: CONFIG,
     store: page.store,
+    openElsewhere: () => 0,
     session: page.session,
     tracker: page.tracker,
     actions: page.actions,
@@ -1430,10 +1436,10 @@ test("a lock, from the press until its wNIM are there", async () => {
   await settle();
   const [record] = page.store.all();
   assert.equal(record!.hash, SIGNED.hash);
-  assert.equal(page.server.sent("POST /api/prepare/lock")[0]!.amount, "12.5");
+  assert.equal(page.server.sent("POST /api/polygon/prepare/lock")[0]!.amount, "12.5");
   assert.equal(view(state).state, "crossing");
 
-  page.server.answers["GET /api/locks/"] = [200, { phase: "mintable", ...CHAIN_LOCK }];
+  page.server.answers["GET /api/polygon/locks/"] = [200, { phase: "mintable", ...CHAIN_LOCK }];
   await page.tracker.follow(record!.id);
   pressOn(state, "Mint wNIM");
   await settle();
@@ -1441,10 +1447,10 @@ test("a lock, from the press until its wNIM are there", async () => {
   assert.equal(view(state).state, "redeeming");
 
   page.server.asked = [];
-  page.server.answers["GET /api/locks/"] = [200, { phase: "redeemed", ...CHAIN_LOCK }];
+  page.server.answers["GET /api/polygon/locks/"] = [200, { phase: "redeemed", ...CHAIN_LOCK }];
   await page.tracker.follow(record!.id);
   assert.equal(view(state).state, "done");
-  assert.ok(page.server.asked.some(({ what }) => what === "GET /api/accounts"));
+  assert.ok(page.server.asked.some(({ what }) => what === "GET /api/polygon/accounts"));
   assert.deepEqual(states, ["new", "waiting", "crossing", "ready", "redeeming", "done"]);
   pressOn(state, "New transfer");
   assert.deepEqual(numbers(state), ["", ""]);
@@ -1473,7 +1479,7 @@ test("the session of the last visit is taken up after the state is there", async
   assert.equal(view(state).state, "welcome");
   const kept = { nimiq: { address: SAVINGS, label: "Savings" }, walletId: "injected" };
   page.storage.setItem(SESSION_KEY, JSON.stringify(kept));
-  page.server.answers["GET /api/transfers"] = [200, { transfers: [strangersLock()] }];
+  page.server.answers["GET /api/polygon/transfers"] = [200, { transfers: [strangersLock()] }];
   await page.session.restore();
   await settle();
   // Neither asks the user anything.
@@ -1520,9 +1526,9 @@ test("a burn that is not sent, as another one was found, says so where that one 
   for (const by of ["itself", "hash"]) {
     const page = await openPage({ locks: new FakeLocks() });
     const state = stateOn(page);
-    page.server.answers["GET /api/burns/"] = [200, { phase: "confirmed", ...burned }];
+    page.server.answers["GET /api/polygon/burns/"] = [200, { phase: "confirmed", ...burned }];
     page.provider.user.eth_getCode = () => {
-      page.server.answers["GET /api/transfers"] = [200, { transfers: [elsewhere] }];
+      page.server.answers["GET /api/polygon/transfers"] = [200, { transfers: [elsewhere] }];
       return by === "hash" ? state.find("burn", its.tx_hash) : page.tracker.lookUp();
     };
     state.switchDirection();
@@ -1541,7 +1547,7 @@ test("a burn that is not sent, as another one was found, says so where that one 
 test("a mint that is asked for and declined is told at its transfer, and no other", async () => {
   const another = readyLock({ id: "another", created_at: NOW - 5, hash: "0c".repeat(32) });
   const page = await openPage({ records: [another, readyLock()], locks: new FakeLocks() });
-  page.server.answers["GET /api/locks/"] = [200, { phase: "mintable", ...CHAIN_LOCK }];
+  page.server.answers["GET /api/polygon/locks/"] = [200, { phase: "mintable", ...CHAIN_LOCK }];
   const state = stateOn(page);
   let decline = () => {};
   page.provider.user.eth_sendTransaction = () =>
@@ -1620,7 +1626,7 @@ test("two pages on one storage show the same transfer, and only one of them make
   other.store.changed();
   assert.equal(view(beside).state, "crossing");
   assert.doesNotMatch(said(beside), /still asking you/);
-  assert.equal(page.server.sent("POST /api/send/lock").length, 1);
+  assert.equal(page.server.sent("POST /api/polygon/send/lock").length, 1);
 
   page.store.patch(page.store.all()[0]!.id, { status: "done", finished_at: Date.now() / 1000 });
   other.store.changed();
@@ -1657,7 +1663,7 @@ test("a transfer that is looked up is only listed until somebody shows it", asyn
   const state = stateOn(page);
   state.setAmount("12");
   const its = { burner: STRANGER_EVM, target: SAVINGS, nonce: 4, amount_luna: 6 };
-  page.server.answers["GET /api/burns/"] = [200, { phase: "releasable", ...its }];
+  page.server.answers["GET /api/polygon/burns/"] = [200, { phase: "releasable", ...its }];
   const id = await state.find("burn", "ab".repeat(32));
   assert.equal(page.store.all()[0]!.id, id);
   // Whoever types here by now goes on.
@@ -1674,8 +1680,62 @@ test("a lock that is looked up is shown where it stops the next one", async () =
   assert.equal(view(state).state, "new");
   assert.equal(view(state).busy, false);
   const its = { ...CHAIN_LOCK, sender: STRANGER, value_luna: 5 };
-  page.server.answers["GET /api/locks/"] = [200, { phase: "mintable", ...its }];
+  page.server.answers["GET /api/polygon/locks/"] = [200, { phase: "mintable", ...its }];
   const id = await state.find("lock", "ab".repeat(32));
   assert.equal(page.store.all()[0]!.id, id);
   assert.equal(view(state).state, "ready");
+});
+
+// ── The other bridges ──────────────────────────────────────────────────
+
+const SEPOLIA_SCOPE = "main-albatross:11155111:0x11";
+/** The page's bridge, on a server that has another one. */
+const TWO: Config = {
+  ...CONFIG,
+  bridges: [
+    ...CONFIG.bridges,
+    { name: "ethereum-sepolia", short_label: "Ethereum", suffix: "Sepolia", scope: SEPOLIA_SCOPE },
+  ],
+};
+
+const choices = (state: State) =>
+  state.switcher.value!.choices.map(({ name, off, note }) => [name, off, note]);
+
+test("a server with one bridge offers no other", () => {
+  assert.equal(stage().state.switcher.value, null);
+});
+
+test("the other bridges of the server are offered, the page's own as the current one", () => {
+  const { state } = stage({ config: TWO });
+  assert.equal(state.switcher.value!.label, "Polygon");
+  assert.deepEqual(
+    state.switcher.value!.choices.map(({ name, current }) => [name, current]),
+    [
+      ["polygon", true],
+      ["ethereum-sepolia", false],
+    ],
+  );
+});
+
+test("no other bridge can be chosen while a wallet is asking, and again once it has answered", () => {
+  const { state, answer } = stage({ config: TWO });
+  start(state, "5");
+  assert.deepEqual(choices(state), [
+    ["polygon", false, null],
+    ["ethereum-sepolia", true, null],
+  ]);
+  answer();
+  assert.deepEqual(choices(state)[1], ["ethereum-sepolia", false, null]);
+});
+
+test("what another tab leaves open on another bridge is said once the page is told", () => {
+  const { state, world } = stage({ config: TWO });
+  assert.equal(state.switcher.value!.sign, null);
+  world.elsewhere[SEPOLIA_SCOPE] = 1;
+  state.bridgesChanged();
+  assert.deepEqual(choices(state)[1], ["ethereum-sepolia", false, "1 open transfer"]);
+  assert.equal(state.switcher.value!.sign, "1 open transfer on Ethereum Sepolia");
+  world.elsewhere[SEPOLIA_SCOPE] = 0;
+  state.bridgesChanged();
+  assert.equal(state.switcher.value!.sign, null);
 });

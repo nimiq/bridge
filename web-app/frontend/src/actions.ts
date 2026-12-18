@@ -494,7 +494,7 @@ async function makeLock(amount: string, ignore: string[]) {
   const who = accounts();
   if (!who) throw new Error(CONNECT_BOTH);
   store.probe();
-  const turn = exclusive("lock", who.evm);
+  const turn = exclusive(getContext()!.scope, "lock", who.evm);
   let record: TransferRecord;
   try {
     const prepared: Promise<PreparedLock> = turn.held.then(() => {
@@ -575,7 +575,7 @@ async function makeBurn(amount: string, ignore: string[]) {
   const who = accounts();
   if (!who) throw new Error(CONNECT_BOTH);
   store.probe();
-  const turn = exclusive("burn", who.nimiq);
+  const turn = exclusive(getContext()!.scope, "burn", who.nimiq);
   try {
     await turn.held;
     requireNoneOpen("burn", who);
@@ -620,7 +620,7 @@ async function makeBurn(amount: string, ignore: string[]) {
 /** Take a transfer off the list, unless a wallet is still being asked about it. */
 export async function dismiss(record: TransferRecord) {
   // An old record may lack its address. No other transfer is like it then.
-  const turn = exclusive(record.kind, destinationOf(record) ?? "");
+  const turn = exclusive(getContext()!.scope, record.kind, destinationOf(record) ?? "");
   try {
     await turn.held;
     const current = store.get(record.id);
@@ -704,7 +704,7 @@ async function sendRedeem(record: TransferRecord) {
   // It uses up the number of the user's next transfer. So until its outcome is kept, none is
   // started, and it stays on the list, in other tabs too.
   const own = accounts()!;
-  const turn = exclusive(record.kind, destinationOf(record)!);
+  const turn = exclusive(getContext()!.scope, record.kind, destinationOf(record)!);
   const checked = turn.held.then(() => {
     requireRedeemable(record);
     return requireNoClash(record, own);

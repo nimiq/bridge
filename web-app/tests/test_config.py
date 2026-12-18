@@ -6,7 +6,14 @@ import pytest
 from bridge_tool.config import ConfigurationError
 from bridge_tool.network import NETWORKS
 
-from bridge_web_app.config import HUB_URLS, bridge_scope, load_config, public_config, scrub
+from bridge_web_app.config import (
+    HUB_URLS,
+    bridge_scope,
+    load_config,
+    load_configs,
+    public_config,
+    scrub,
+)
 
 from .conftest import (
     BRIDGE_ADDRESS,
@@ -18,6 +25,7 @@ from .conftest import (
     MONITOR_URL,
     NIMIQ_KEY,
     NIMIQ_RPC_URL,
+    SEPOLIA_TOML,
 )
 
 
@@ -190,3 +198,65 @@ def test_the_chains_are_named_in_two_parts(web_config, network, chain, evm, nimi
 def test_the_test_networks_name_their_faucet(web_config, network, faucet):
     web_config.bridge.network_id = network
     assert public_config(web_config)["nimiq"]["faucet_url"] == faucet
+
+
+# -- several bridges ---------------------------------------------------------
+
+
+def test_bridges_are_named_after_their_evm_chains_in_the_order_given(config_file, sepolia_file):
+    assert [c.name for c in load_configs([sepolia_file, config_file])] == [
+        "ethereum-sepolia",
+        "polygon-amoy",
+    ]
+
+
+def test_a_directory_stands_for_its_toml_files_in_the_order_of_their_names(tmp_path):
+    directory = tmp_path / "bridges"
+    directory.mkdir()
+    (directory / "20-amoy.toml").write_text(CONFIG_TOML)
+    (directory / "10-sepolia.toml").write_text(SEPOLIA_TOML)
+    (directory / "notes.txt").write_text("not a configuration")
+    assert [c.name for c in load_configs([directory])] == ["ethereum-sepolia", "polygon-amoy"]
+
+
+def test_a_directory_without_a_configuration_is_refused(tmp_path):
+    with pytest.raises(ConfigurationError, match="no .toml"):
+        load_configs([tmp_path])
+
+
+def test_bridges_of_two_nimiq_networks_are_refused(config_file, sepolia_file):
+    sepolia_file.write_text(SEPOLIA_TOML.replace('"testnet"', '"bridge-devnet"'))
+    with pytest.raises(ConfigurationError, match="one Nimiq network"):
+        load_configs([config_file, sepolia_file])
+
+
+def test_two_bridges_on_one_evm_chain_are_refused(config_file, sepolia_file):
+    sepolia_file.write_text(SEPOLIA_TOML.replace('evm_chain = "ethereum-sepolia"', ""))
+    with pytest.raises(ConfigurationError, match="polygon-amoy"):
+        load_configs([config_file, sepolia_file])
+
+
+def test_every_bridge_has_the_one_hub(config_file, sepolia_file):
+    configs = load_configs([config_file, sepolia_file], "http://localhost:8080")
+    assert [c.hub_url for c in configs] == ["http://localhost:8080"] * 2
+
+
+def test_the_browser_learns_which_bridges_there_are(web_configs):
+    public = public_config(web_configs[1], web_configs)
+    assert public["evm"]["name"] == "ethereum-sepolia"
+    assert public["bridges"] == [
+        {
+            "name": "polygon-amoy",
+            "short_label": "Polygon",
+            "suffix": "Amoy",
+            "scope": "testnet:80002:0x9414f31e8c9fc7ba4b24851451ce31a28919ce19:"
+            "NQ56QEK475PFDAYC9G6HRJGQ4VSQ6TKFY69M",
+        },
+        {
+            "name": "ethereum-sepolia",
+            "short_label": "Ethereum",
+            "suffix": "Sepolia",
+            "scope": "testnet:11155111:0x742d35cc6634c0532925a3b844bc9e7595f0beb0:"
+            "NQ0700000000000000000000000000000000",
+        },
+    ]

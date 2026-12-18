@@ -1,13 +1,17 @@
 <script setup vapor lang="ts">
-// The menu of a phone, over the whole screen: the parts of the page, and who is connected.
+// The menu of a phone, over the whole screen: the parts of the page, the other bridges if the
+// server has any, and who is connected.
 //
 // It is a modal dialog of the browser. So the page behind it is inert, the focus goes in and comes
 // back to the button, and Escape closes it, as does the way back of some phones.
 import { computed, nextTick, onUnmounted, ref, useTemplateRef } from "vue";
 
+import { withSign } from "../bridges.ts";
 import type { State } from "../state.ts";
 import type { Chain, Config } from "../types.ts";
 import AccountText from "./AccountText.vue";
+import BridgeList from "./BridgeList.vue";
+import BridgeSign from "./BridgeSign.vue";
 import { focusOn } from "./focus.ts";
 import { onLayout } from "./layout.ts";
 import PageLinks from "./PageLinks.vue";
@@ -27,6 +31,7 @@ const emit = defineEmits<{
 
 const CHAINS: Chain[] = ["nimiq", "evm"];
 const view = computed(() => bridge?.state.transfer.value ?? null);
+const switcher = computed(() => bridge?.state.switcher.value ?? null);
 
 const dialog = useTemplateRef<HTMLDialogElement>("dialog");
 const opener = useTemplateRef<HTMLElement>("opener");
@@ -76,12 +81,12 @@ async function disconnect(chain: Chain) {
       class="top__button"
       asks="menu"
       at-once
-      aria-label="Menu"
+      :aria-label="withSign('Menu', switcher?.sign ?? null)"
       aria-haspopup="dialog"
       :aria-expanded="isOpen"
       @press="open()"
     >
-      <SignIcon name="menu" />
+      <SignIcon name="menu" /><BridgeSign :shown="Boolean(switcher?.sign)" />
     </PressButton>
   </div>
 
@@ -112,6 +117,7 @@ async function disconnect(chain: Chain) {
         :status="bridge?.state.status.value ?? null"
         @go="close()"
       />
+      <BridgeList v-if="switcher" :view="switcher" :page="page" />
     </div>
     <section
       v-for="chain in CHAINS"

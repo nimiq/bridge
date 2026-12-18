@@ -29,7 +29,9 @@ server answers, which wallets there are, what the Nimiq Hub's window does. The p
 on top of that, so a state shows what it shows in real life.
 
 `serve.py` serves the built page through `create_app`, with the real headers and files, on 127.0.0.1.
-`/?state=NAME` adds one script tag, `seed.js`, before the page's own. It fills `localStorage`,
+`/?state=NAME` adds one script tag, `seed.js`, before the page's own, and the page goes on from there
+to the bridge of the state, as it does from the root of a real server: `/polygon/?state=NAME`. The
+check opens that address itself. It fills `localStorage`,
 answers `fetch("/api/...")` from the state (also for what the page's polling asks, consistently with
 the records), announces the stand-in wallets (EIP-6963), and gives `window.open` the Hub's outcome:
 it answers, waits, closes or is blocked. A request that nothing answers is a console error.
@@ -48,6 +50,10 @@ A state may name the widths, `from` and `to`, in which it is run: the account me
 740 px and more, `M2-menu` is the menu of the links from 740 to 1119 px, and `TP-menu` is what stands
 there below that. Steps in `narrow` come before those in
 `do` below 740 px, where the searches of History are behind "Find one by its hash".
+
+The states `S1` to `S8` are of a server with two bridges, which the canvas does not draw: the other
+bridge in the header, in the menu of the links and in that of a phone, a transfer that this browser
+has open on the other bridge (`elsewhere` in the state), and the menu while a wallet asks.
 
 `do` steps act after the page has settled. They name elements by what a user sees, not by class:
 `["click", "Lock NIM"]` takes the button, link, summary, tab or tick box with that text or label (the
@@ -92,7 +98,7 @@ settled.
 | `model` | the transfers the browser keeps after the steps are not those that `model.ts` says (kind, status, with a hash or without), so the model of the tests and the page agree |
 | `said` | the page, from 740 px, does not show a text that its components say by themselves, not a view (`page` in `expected.ts`, and `desktop` from 1120 px or `tablet` below that where these differ), or a phone does not show those of its screen in their order (`phone`) |
 | `step` | a step of the state found nothing, or only something disabled |
-| `clock`, `funds`, `click`, `held`, `double`, `popup`, `focus`, `find`, `list`, `copy`, `refresh`, `slide`, `drop`, `drag`, `tablet`, `turn`, `menu`, `red`, `keyboard`, `order`, `start` | see below |
+| `clock`, `funds`, `click`, `held`, `double`, `popup`, `focus`, `find`, `list`, `copy`, `refresh`, `slide`, `drop`, `drag`, `tablet`, `turn`, `menu`, `red`, `keyboard`, `order`, `bridges`, `start` | see below |
 
 Windows that the page opens are not watched in a browser of their own: `seed.js` stands in for the
 Hub's window, and any other `window.open` is a console error.
@@ -125,6 +131,7 @@ each time (what is for phones at 390 px, and a few at widths of their own), what
 | `red` | on a phone a name, or a summary, is less than 14 px above the white strip of a red line |
 | `keyboard` | the amount, or what is wrong with it, is not to be seen once the keyboard of a phone has taken the lower half, also if it is held sideways |
 | `order` | at 390 px something is read before what stands above it, in any state |
+| `bridges` | the menu of the bridges, which is dark, ends less than 12 px before the border between the sides (1120 to 1440 px, with the Nimiq side at its narrowest, the longest name and the sign); an entry does not lead to its bridge with the part of the page that is shown, or the page's own bridge leads somewhere; another bridge can be chosen while a wallet asks; the root does not go on to a bridge, or does not keep it for the next visit |
 | `start` | the page does not say why it cannot start, or "Refresh" does not bring it once the server answers. Or an EVM wallet that hangs keeps the page from showing the Nimiq side or from following transfers, or one that is only slow is offered to be connected first |
 
 `seed.js` helps with `&clock=run`, `&config=late` (no answer at first), `&config=broken` (half of one),

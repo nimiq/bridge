@@ -13,7 +13,7 @@ import { Browser, cleanUp, PROJECT, startServer, type Tab } from "./driver.ts";
 import { type Found, measure, type Measured, settle } from "./rules.ts";
 import { EXPECTED } from "./expected.ts";
 import { expectedRecords } from "./model.ts";
-import { STATES } from "./states.ts";
+import { pathOf, STATES } from "./states.ts";
 import { act, inUse } from "./use.ts";
 
 export const DEFAULT_SIZES = [
@@ -103,7 +103,7 @@ async function visit(
   try {
     const isPhone = Math.min(size.width, size.height) < 500;
     await tab.prepare(size, isPhone);
-    await tab.goto(`${base}/?state=${encodeURIComponent(name)}${running ? "&clock=run" : ""}`);
+    await tab.goto(`${base}${pathOf(name)}${running ? "&clock=run" : ""}`);
     await tab.run(settle, 300, 6_000);
     const faults: Found[] = [];
     const { narrow = [], do: steps = [] } = STATES[name]!;

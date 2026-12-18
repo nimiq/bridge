@@ -22,7 +22,14 @@ from bridge_web_app import service as service_module
 from bridge_web_app.app import create_app
 from bridge_web_app.service import BridgeService
 
-from .conftest import EVM_RPC_URL, OTHER_NIMIQ, USER_EVM, USER_NIMIQ
+from .conftest import (
+    EVM_BRIDGE_ADDRESS,
+    EVM_RPC_URL,
+    OTHER_NIMIQ,
+    SEPOLIA_EVM_BRIDGE_ADDRESS,
+    USER_EVM,
+    USER_NIMIQ,
+)
 from .fakes import FakeBridge, burn, lock
 
 #: As it is, before a test makes it short.
@@ -33,19 +40,28 @@ HASH = "a1" * 32
 
 
 @pytest.fixture
-def bridge(config):
-    return FakeBridge(config)
+def bridge(web_configs):
+    """The bridge on Amoy, which the tests are about unless they say otherwise."""
+    return FakeBridge(web_configs[0].bridge)
 
 
 @pytest.fixture
-async def client(web_config, bridge, page, monkeypatch):
+def sepolia(web_configs):
+    """The other bridge of the server."""
+    return FakeBridge(web_configs[1].bridge)
+
+
+@pytest.fixture
+async def client(web_configs, bridge, sepolia, page, monkeypatch):
     monkeypatch.setattr(service_module, "INDEX_TTL", 0.0)
-    service = BridgeService(web_config)
-    service._orchestrator = lambda: bridge
+    services = {}
+    for config, fake in zip(web_configs, (bridge, sepolia), strict=True):
+        services[config.name] = BridgeService(config)
+        services[config.name]._orchestrator = lambda fake=fake: fake
     async with TestClient(
-        TestServer(create_app(web_config, service=service, static_dir=page))
+        TestServer(create_app(web_configs, services=services, static_dir=page))
     ) as client:
-        while not service.index.progress()["complete"]:
+        while not all(service.index.progress()["complete"] for service in services.values()):
             await asyncio.sleep(0.01)
         yield client
 
@@ -55,12 +71,41 @@ async def answer(response):
 
 
 async def test_config_is_public_and_read_only(client):
-    status, body = await answer(await client.get("/api/config"))
+    status, body = await answer(await client.get("/api/polygon-amoy/config"))
     assert status == 200 and body["hub_url"] == "https://hub.nimiq-testnet.com"
     assert "example.test" not in str(body)
     for method in ("post", "put", "patch", "delete"):
-        for path in ("/api/config", "/api/config/reset"):
+        for path in ("/api/polygon-amoy/config", "/api/polygon-amoy/config/reset"):
             assert (await getattr(client, method)(path, json={})).status in (404, 405)
+
+
+async def test_each_bridge_answers_for_itself(client, bridge, sepolia):
+    _, amoy = await answer(await client.get("/api/polygon-amoy/config"))
+    _, other = await answer(await client.get("/api/ethereum-sepolia/config"))
+    assert amoy["contracts"]["evm_bridge"] == EVM_BRIDGE_ADDRESS
+    assert other["contracts"]["evm_bridge"] == SEPOLIA_EVM_BRIDGE_ADDRESS
+    assert (amoy["evm"]["chain_id"], other["evm"]["chain_id"]) == (80002, 11155111)
+    assert [b["name"] for b in other["bridges"]] == ["polygon-amoy", "ethereum-sepolia"]
+
+    body = {**WHO, "amount": "1.5"}
+    assert (await client.post("/api/ethereum-sepolia/prepare/lock", json=body)).status == 200
+    assert sepolia.prepared == [("lock", USER_NIMIQ, USER_EVM, 150_000)]
+    assert bridge.prepared == []
+
+
+async def test_a_bridge_that_is_not_served_is_named_as_such(client, bridge, sepolia):
+    status, body = await answer(await client.get("/api/ethereum/config"))
+    assert (status, body["code"]) == (404, "no-bridge")
+    status, body = await answer(
+        await client.post("/api/polygon/prepare/lock", json={**WHO, "amount": "1"})
+    )
+    assert (status, body["code"]) == (404, "no-bridge")
+    assert bridge.prepared == sepolia.prepared == []
+
+
+async def test_the_addresses_of_one_bridge_alone_are_gone(client):
+    for path in ("/api/config", "/api/status", "/api/accounts", "/api/transfers"):
+        assert (await client.get(path, params=WHO)).status == 404
 
 
 async def test_the_only_writes_are_prepare_and_send(client):
@@ -70,16 +115,16 @@ async def test_the_only_writes_are_prepare_and_send(client):
         if route.method not in ("GET", "HEAD")
     }
     assert writing == {
-        "/api/prepare/lock",
-        "/api/prepare/mint",
-        "/api/prepare/burn",
-        "/api/prepare/release",
-        "/api/send/{kind}",
+        "/api/{bridge}/prepare/lock",
+        "/api/{bridge}/prepare/mint",
+        "/api/{bridge}/prepare/burn",
+        "/api/{bridge}/prepare/release",
+        "/api/{bridge}/send/{kind}",
     }
 
 
 async def test_balances(client):
-    status, body = await answer(await client.get("/api/accounts", params=WHO))
+    status, body = await answer(await client.get("/api/polygon-amoy/accounts", params=WHO))
     assert status == 200
     assert body == {
         "nimiq": USER_NIMIQ,
@@ -91,18 +136,22 @@ async def test_balances(client):
 
 
 async def test_one_wallet_is_enough_for_its_balance(client):
-    _, nimiq = await answer(await client.get("/api/accounts", params={"nimiq": WHO["nimiq"]}))
+    _, nimiq = await answer(
+        await client.get("/api/polygon-amoy/accounts", params={"nimiq": WHO["nimiq"]})
+    )
     assert nimiq == {"nimiq": USER_NIMIQ, "nim_luna": 500_000}
-    _, evm = await answer(await client.get("/api/accounts", params={"evm": WHO["evm"]}))
+    _, evm = await answer(
+        await client.get("/api/polygon-amoy/accounts", params={"evm": WHO["evm"]})
+    )
     assert evm == {"evm": USER_EVM, "wnim_luna": 12_345, "native_wei": str(10**18)}
-    status, body = await answer(await client.get("/api/accounts"))
+    status, body = await answer(await client.get("/api/polygon-amoy/accounts"))
     assert (status, body["code"]) == (400, "invalid")
 
 
 async def test_prepares_a_lock_and_a_burn(client, bridge):
     body = {**WHO, "amount": "1.5"}
-    assert (await client.post("/api/prepare/lock", json=body)).status == 200
-    assert (await client.post("/api/prepare/burn", json=body)).status == 200
+    assert (await client.post("/api/polygon-amoy/prepare/lock", json=body)).status == 200
+    assert (await client.post("/api/polygon-amoy/prepare/burn", json=body)).status == 200
     assert bridge.prepared == [
         ("lock", USER_NIMIQ, USER_EVM, 150_000),
         ("burn", USER_EVM, USER_NIMIQ, 150_000),
@@ -113,7 +162,7 @@ async def test_prepares_a_lock_and_a_burn(client, bridge):
 async def test_refuses_a_second_transfer_with_the_same_number(client, bridge, kind):
     bridge.locks, bridge.burns = [lock()], [burn(block=490)]
     status, body = await answer(
-        await client.post(f"/api/prepare/{kind}", json={**WHO, "amount": "1"})
+        await client.post(f"/api/polygon-amoy/prepare/{kind}", json={**WHO, "amount": "1"})
     )
     assert (status, body["code"]) == (409, "unfinished")
     assert [t["kind"] for t in body["transfers"]] == [kind]
@@ -124,17 +173,17 @@ async def test_somebody_elses_transfer_needs_a_word_but_blocks_nobody(client, br
     # It may be the user's, from another account: only they know.
     bridge.locks = [lock(sender=OTHER_NIMIQ)]
     body = {**WHO, "amount": "1"}
-    status, refusal = await answer(await client.post("/api/prepare/lock", json=body))
+    status, refusal = await answer(await client.post("/api/polygon-amoy/prepare/lock", json=body))
     assert (status, refusal["code"]) == (409, "foreign")
     assert [(t["own"], t["from"]) for t in refusal["transfers"]] == [(False, OTHER_NIMIQ)]
     assert bridge.prepared == []
 
     ignore = [t["tx_hash"] for t in refusal["transfers"]]
-    ok = await client.post("/api/prepare/lock", json={**body, "ignore": ignore})
+    ok = await client.post("/api/polygon-amoy/prepare/lock", json={**body, "ignore": ignore})
     assert ok.status == 200
     # The other direction has numbers of its own.
-    assert (await client.post("/api/prepare/burn", json=body)).status == 200
-    _, found = await answer(await client.get("/api/transfers", params=WHO))
+    assert (await client.post("/api/polygon-amoy/prepare/burn", json=body)).status == 200
+    _, found = await answer(await client.get("/api/polygon-amoy/transfers", params=WHO))
     assert [(t["own"], t["from"]) for t in found["transfers"]] == [(False, OTHER_NIMIQ)]
 
 
@@ -150,14 +199,14 @@ async def test_somebody_elses_transfer_needs_a_word_but_blocks_nobody(client, br
     ],
 )
 async def test_says_what_is_wrong_with_a_request(client, bridge, body, named):
-    status, body = await answer(await client.post("/api/prepare/lock", json=body))
+    status, body = await answer(await client.post("/api/polygon-amoy/prepare/lock", json=body))
     assert (status, body["code"]) == (400, "invalid") and named in body["error"]
     assert bridge.prepared == []
 
 
 async def test_a_body_that_is_no_json_and_one_that_is_too_large(client):
-    assert (await client.post("/api/prepare/lock", data="nope")).status == 400
-    assert (await client.post("/api/send/lock", data="x" * 100_000)).status == 413
+    assert (await client.post("/api/polygon-amoy/prepare/lock", data="nope")).status == 400
+    assert (await client.post("/api/polygon-amoy/send/lock", data="x" * 100_000)).status == 413
 
 
 @pytest.mark.parametrize(
@@ -173,46 +222,57 @@ async def test_a_body_that_is_no_json_and_one_that_is_too_large(client):
 )
 async def test_a_4xx_means_that_nothing_was_sent(client, bridge, error, expected):
     bridge.send_error = error
-    status, body = await answer(await client.post("/api/send/lock", json={"transaction": "01"}))
+    status, body = await answer(
+        await client.post("/api/polygon-amoy/send/lock", json={"transaction": "01"})
+    )
     assert (status, body["code"]) == expected
 
 
 async def test_sends_what_was_signed(client, bridge):
     for kind, raw, tx_hash in (("lock", "01", HASH), ("release", "77", "c1" * 32)):
-        reply = await client.post(f"/api/send/{kind}", json={"transaction": raw})
+        reply = await client.post(f"/api/polygon-amoy/send/{kind}", json={"transaction": raw})
         assert await answer(reply) == (200, {"tx_hash": tx_hash})
     assert bridge.sent == [b"\x01", b"\x77"]
-    assert (await client.post("/api/send/anything", json={"transaction": "01"})).status == 404
+    assert (
+        await client.post("/api/polygon-amoy/send/anything", json={"transaction": "01"})
+    ).status == 404
 
 
 async def test_errors_do_not_give_endpoints_away(client, bridge):
     bridge.error = ConnectionError(f"401 Unauthorized for url: {EVM_RPC_URL}")
-    status, body = await answer(await client.get("/api/accounts", params=WHO))
+    status, body = await answer(await client.get("/api/polygon-amoy/accounts", params=WHO))
     assert status == 502
     assert body["error"] == "401 Unauthorized for url: [the EVM node]"
 
 
 async def test_equal_reads_are_shared_and_errors_are_not_kept(client, bridge, monkeypatch):
-    replies = await asyncio.gather(*(client.get(f"/api/locks/{HASH}") for _ in range(20)))
+    replies = await asyncio.gather(
+        *(client.get(f"/api/polygon-amoy/locks/{HASH}") for _ in range(20))
+    )
     assert {reply.status for reply in replies} == {200}
     assert bridge.prepared == [("state", HASH)]
 
     monkeypatch.setattr(service_module, "STATE_TTL", 0.0)
     bridge.error = ConnectionError("reset")
-    assert (await client.get("/api/locks/" + "c3" * 32)).status == 502
+    assert (await client.get("/api/polygon-amoy/locks/" + "c3" * 32)).status == 502
     bridge.error = None
-    assert (await client.get("/api/locks/" + "c3" * 32)).status == 200
+    assert (await client.get("/api/polygon-amoy/locks/" + "c3" * 32)).status == 200
 
 
 async def test_turns_requests_away_when_too_many_wait(client, monkeypatch):
     monkeypatch.setattr(service_module, "MAX_WORKERS", 0)
     monkeypatch.setattr(service_module, "MAX_WAITING", 0)
-    status, body = await answer(await client.get(f"/api/locks/{HASH}"))
+    status, body = await answer(await client.get(f"/api/polygon-amoy/locks/{HASH}"))
     assert (status, body["code"]) == (503, "busy")
 
 
 async def test_every_answer_is_locked_down(client):
-    for path in ("/", "/static/assets/app.js", "/api/config", "/api/nothing"):
+    for path in (
+        "/",
+        "/static/assets/app.js",
+        "/api/polygon-amoy/config",
+        "/api/polygon-amoy/nothing",
+    ):
         headers = (await client.get(path)).headers
         policy = headers["Content-Security-Policy"]
         assert "script-src 'self'" in policy and "unsafe" not in policy
@@ -222,7 +282,9 @@ async def test_every_answer_is_locked_down(client):
 
 
 async def send_lock(client, raw):
-    status, body = await answer(await client.post("/api/send/lock", json={"transaction": raw}))
+    status, body = await answer(
+        await client.post("/api/polygon-amoy/send/lock", json={"transaction": raw})
+    )
     return status, body.get("code")
 
 
@@ -244,12 +306,12 @@ async def test_of_two_locks_sent_at_once_one_gets_through(client, bridge):
 async def test_a_lock_on_its_way_holds_its_number_before_the_chain_shows_it(client, bridge):
     body = {**WHO, "amount": "1"}
     assert await send_lock(client, "01") == (200, None)
-    status, refusal = await answer(await client.post("/api/prepare/lock", json=body))
+    status, refusal = await answer(await client.post("/api/polygon-amoy/prepare/lock", json=body))
     assert (status, refusal["code"]) == (409, "unfinished")
     assert refusal["transfers"][0]["tx_hash"] == HASH
     # Once it is minted, the number is the next one.
     bridge.minted = 1
-    assert (await client.post("/api/prepare/lock", json=body)).status == 200
+    assert (await client.post("/api/polygon-amoy/prepare/lock", json=body)).status == 200
 
 
 @pytest.mark.parametrize(
@@ -269,7 +331,7 @@ async def test_only_a_lock_that_was_surely_not_sent_frees_its_number(client, bri
 
 async def test_says_whether_a_redeemed_number_was_used_twice(client, bridge):
     bridge.burns, bridge.released = [burn(1, name="b1", block=490)], 2
-    path = "/api/burns/" + "b1" * 32
+    path = "/api/polygon-amoy/burns/" + "b1" * 32
     assert (await answer(await client.get(path)))[1]["contested"] is False
     bridge.burns.append(burn(1, name="b3", block=491))
     assert (await answer(await client.get(path)))[1]["contested"] is True
@@ -281,14 +343,17 @@ async def test_a_hanging_index_stops_neither_sending_a_release_nor_reading(clien
     try:
         waiting = [
             asyncio.ensure_future(
-                client.get("/api/transfers", params={"nimiq": USER_NIMIQ, "evm": f"0x{n:040x}"})
+                client.get(
+                    "/api/polygon-amoy/transfers",
+                    params={"nimiq": USER_NIMIQ, "evm": f"0x{n:040x}"},
+                )
             )
             for n in range(1, 41)
         ]
         await asyncio.sleep(0.1)
-        state = await asyncio.wait_for(client.get("/api/locks/" + "d4" * 32), 2)
+        state = await asyncio.wait_for(client.get("/api/polygon-amoy/locks/" + "d4" * 32), 2)
         sent = await asyncio.wait_for(
-            client.post("/api/send/release", json={"transaction": "77"}), 2
+            client.post("/api/polygon-amoy/send/release", json={"transaction": "77"}), 2
         )
         assert (state.status, sent.status) == (200, 200)
     finally:

@@ -21,11 +21,23 @@ export interface EvmChain {
   step_seconds: Record<"burn_include" | "burn_final" | "burn_relay" | "lock_relay", number>;
 }
 
-/** `GET /api/config` */
+/** One of the bridges of the server, as the others see it. */
+export interface BridgeEntry {
+  /** What its addresses carry, the name of its EVM chain: "polygon-amoy". */
+  name: string;
+  short_label: string;
+  suffix: string;
+  /** Under which the browser keeps its transfers. */
+  scope: string;
+}
+
+/** `GET /api/{bridge}/config` */
 export interface Config {
   network_id: "mainnet" | "testnet" | "bridge-devnet" | "devnet";
   hub_url: string;
   scope: string;
+  /** Every bridge of the server, this one among them, the first one first. */
+  bridges: BridgeEntry[];
   evm: EvmChain;
   nimiq: {
     /** "", "Testnet" or "Devnet" */

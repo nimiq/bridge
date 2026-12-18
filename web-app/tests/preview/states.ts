@@ -10,6 +10,7 @@
 
 import type {
   Balances,
+  BridgeEntry,
   BurnState,
   Config,
   LockState,
@@ -29,8 +30,11 @@ export interface WalletStub {
   account?: string;
   /** The chain it is on, if not the bridge's. It does not switch. */
   chain?: number;
-  /** What it answers when asked to send: the user declines, or it is already asking. */
-  fails?: "declined" | "busy";
+  /**
+   * What it answers when asked to send: the user declines, or it is already asking. Or nothing, as
+   * long as its window is open and the user has not answered ("waits").
+   */
+  fails?: "declined" | "busy" | "waits";
 }
 
 export interface State {
@@ -46,6 +50,8 @@ export interface State {
   balances?: Balances;
   /** This browser's transfers, as it stored them. */
   records?: Rec[];
+  /** What this browser stored of the server's other bridge, `OTHER_SCOPE`. */
+  elsewhere?: Rec[];
   /** Open transfers to the user's accounts that somebody else made. */
   foreign?: Transfer[];
   /** What `/api/status` says; null if the server does not answer, "waits" if it takes its time. */
@@ -289,6 +295,17 @@ const SEPOLIA_EVM = {
   step_seconds: { burn_include: 30, burn_final: 900, burn_relay: 30, lock_relay: 60 },
 };
 const SEPOLIA: DeepPartial<Config> = { ...AMOY, evm: SEPOLIA_EVM };
+
+/** Under which the browser keeps the transfers of the bridge that the page is not on. */
+export const OTHER_SCOPE = "preview-other";
+/** A server with both bridges of the testnet, as the page on one of them is told. */
+const both = (here: "polygon-amoy" | "ethereum-sepolia"): BridgeEntry[] =>
+  [
+    { name: "polygon-amoy", short_label: "Polygon", suffix: "Amoy" },
+    { name: "ethereum-sepolia", short_label: "Ethereum", suffix: "Sepolia" },
+  ].map((entry) => ({ ...entry, scope: entry.name === here ? "preview" : OTHER_SCOPE }));
+const TWO_AMOY = { ...AMOY, bridges: both("polygon-amoy") };
+const TWO_SEPOLIA = { ...SEPOLIA, bridges: both("ethereum-sepolia") };
 const DEVNET: DeepPartial<Config> = {
   network_id: "devnet",
   hub_url: "http://localhost:8080",
@@ -668,6 +685,52 @@ export const STATES: Record<string, State> = {
   "N1-amoy": { ...OWN, config: AMOY, do: lockTyped },
   "N2-sepolia": { balances: ETH_BALANCES(0.0418), config: SEPOLIA, do: burnTyped },
   "N3-devnet": { balances: ETH_BALANCES(0.0418), config: DEVNET, do: lockTyped },
+
+  // A server with two bridges: the other one is in the header, or in the menu that the links are in
+  "S1-bridges": {
+    ...OWN,
+    config: TWO_AMOY,
+    do: [["click", "Bridge: Polygon Amoy"]],
+    from: 1120,
+  },
+  "S2-bridges-menu": { ...OWN, config: TWO_AMOY, do: [["click", "Menu"]], from: 740, to: 1119 },
+  "S3-bridges-phone": { ...OWN, config: TWO_AMOY, do: [["click", "Menu"]], to: 739 },
+  // A lock that waits for its mint on the bridge that the page is not on
+  "S4-elsewhere": { balances: ETH_BALANCES(0.0418), config: TWO_SEPOLIA, elsewhere: [ready] },
+  "S5-elsewhere-open": {
+    balances: ETH_BALANCES(0.0418),
+    config: TWO_SEPOLIA,
+    elsewhere: [ready],
+    do: [["click", "Bridge: Ethereum Sepolia"]],
+    from: 1120,
+  },
+  "S6-elsewhere-menu": {
+    balances: ETH_BALANCES(0.0418),
+    config: TWO_SEPOLIA,
+    elsewhere: [ready],
+    do: [["click", "Menu"]],
+    to: 1119,
+  },
+  // The wallet asks about a mint. Nobody leaves for another bridge meanwhile: the hash of what it
+  // sends would be lost. (While the Hub asks, its client covers the page.)
+  "S8-bridges-asking": {
+    config: TWO_AMOY,
+    wallets: [{ id: "io.metamask", name: "MetaMask", fails: "waits" }],
+    balances: LOCKED,
+    records: [ready],
+    do: [
+      ["click", "Mint wNIM"],
+      ["click", "Bridge: Polygon Amoy"],
+    ],
+    from: 1120,
+  },
+  // The Nimiq side at its narrowest, below the longest name of a bridge and its sign
+  "S7-bridges-narrow": {
+    config: TWO_SEPOLIA,
+    balances: { ...LOCKED, wnim_luna: nim(15_500) },
+    records: [done],
+    elsewhere: [ready],
+  },
   "N4-ethereum": {
     config: ETHEREUM,
     balances: { nim_luna: nim(50_750.5), wnim_luna: nim(500), native_wei: wei(0.0392) },
@@ -805,6 +868,8 @@ const DEFAULT_CONFIG: Config = {
   network_id: "mainnet",
   hub_url: "https://hub.nimiq.com",
   scope: "preview",
+  // Only this one, as `resolve` names it, unless a state has more.
+  bridges: [],
   evm: POLYGON,
   nimiq: {
     suffix: "",
@@ -838,6 +903,7 @@ export interface Resolved {
   wallets: WalletStub[];
   balances: Balances;
   records: Rec[];
+  elsewhere: Rec[];
   foreign: Transfer[];
   status: Status | null | "waits";
   config: Config;
@@ -847,7 +913,10 @@ export interface Resolved {
 }
 
 export function resolve(state: State): Resolved {
-  const config = merge(DEFAULT_CONFIG, state.config);
+  const merged = merge(DEFAULT_CONFIG, state.config);
+  const { name, short_label, suffix } = merged.evm;
+  const own: BridgeEntry = { name, short_label, suffix, scope: merged.scope };
+  const config = { ...merged, bridges: merged.bridges.length ? merged.bridges : [own] };
   const status: Status = merge(
     {
       connections: { nimiq: true, evm: true, relay: true },
@@ -882,6 +951,7 @@ export function resolve(state: State): Resolved {
     wallets: state.wallets ?? [{ id: "io.metamask", name: "MetaMask" }],
     balances: state.balances ?? OWN.balances,
     records: state.records ?? [],
+    elsewhere: state.elsewhere ?? [],
     foreign: state.foreign ?? [],
     status: typeof state.status === "string" || state.status === null ? state.status : status,
     config,
@@ -890,6 +960,10 @@ export function resolve(state: State): Resolved {
     do: state.do ?? [],
   };
 }
+
+/** Where the page shows a state: on the bridge of that state, which its address names. */
+export const pathOf = (name: string) =>
+  `/${resolve(STATES[name]!).config.evm.name}/?state=${encodeURIComponent(name)}`;
 
 // `node states.ts` prints them, resolved, for serve.py.
 if (process.argv[1] === import.meta.filename) {

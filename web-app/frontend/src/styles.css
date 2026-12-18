@@ -242,6 +242,68 @@ a {
   line-height: 1;
 }
 
+/* The bridges of a server that has several: beside the name of the page, where the links are in
+   the header as well. Elsewhere they are in the menu that the links are in. */
+.top__slash {
+  margin: 0 -10px 0 -12px;
+  font-size: 18px;
+  font-weight: 800;
+  opacity: 0.45;
+}
+.top__bridge {
+  margin-right: auto;
+}
+.top__bridge .menu__button {
+  min-height: 44px;
+  margin: 0;
+}
+.top__bridge .menu__panel {
+  top: 46px;
+  width: max-content;
+  min-width: 240px;
+  max-width: none;
+}
+/* This browser has a transfer open on another bridge. */
+.top__sign {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.bridges__label {
+  padding: 10px 16px 4px;
+}
+.bridges__choice {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 48px;
+  padding: 0 16px;
+  border-radius: 4px;
+  font-weight: 700;
+  text-decoration: none;
+}
+.menu__panel .bridges__choice[href]:hover {
+  background: #3a2c5c;
+}
+.bridges__choice[aria-disabled] {
+  opacity: 0.6;
+}
+.bridges__text {
+  display: flex;
+  flex-direction: column;
+  margin-right: auto;
+  padding: 8px 0;
+}
+.bridges__note {
+  font-weight: 400;
+}
+.bridges .icon {
+  width: 18px;
+  height: 18px;
+}
+
 /* ── The colours of the EVM chain ───────────────────────────────────── */
 
 main,
@@ -299,6 +361,12 @@ main,
 /* The links of the header stay on the violet. */
 @media (max-width: 1200px) {
   .shores[data-lean="nimiq-done"] {
+    --more: 3%;
+  }
+}
+/* And the menu of the bridges, which is dark, on the Nimiq side. */
+@media (max-width: 1240px) {
+  .top:has(.top__bridge) ~ .shores[data-lean="evm-done"] {
     --more: 3%;
   }
 }
@@ -1321,7 +1389,9 @@ button.sign--border .icon__to-nimiq {
 /* ── Between phones and desktops ────────────────────────────────────── */
 
 @media (width < 1120px) {
-  .top__links {
+  .top__links,
+  .top__slash,
+  .top__bridge {
     display: none;
   }
   .address--nimiq {
@@ -1460,6 +1530,18 @@ button.sign--border .icon__to-nimiq {
 .top__drop .top__dot,
 .top__drop .top__alarm {
   margin-left: 9px;
+}
+.top__drop .bridges {
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid #3a2c5c;
+}
+/* At the corner of the three lines. */
+.top__drop .top__sign,
+.top__menu .top__sign {
+  position: absolute;
+  top: 6px;
+  right: 1px;
 }
 
 /* ── Low windows ────────────────────────────────────────────────────── */
@@ -1608,6 +1690,34 @@ button.sign--border .icon__to-nimiq {
   margin-left: 12px;
   font-size: 18px;
   letter-spacing: 0;
+}
+.sheet .bridges {
+  padding: 22px var(--edge) 0;
+}
+.sheet .bridges__label {
+  padding: 0 0 2px;
+}
+.sheet .bridges__choice {
+  justify-content: flex-start;
+  min-height: 46px;
+  padding: 0;
+  font-size: 20px;
+}
+.sheet .bridges__text {
+  margin-right: 0;
+}
+.sheet .bridges__note {
+  font-size: 16px;
+}
+.sheet .bridges :focus-visible {
+  outline-color: var(--ink);
+}
+.top__menu .top__button {
+  position: relative;
+}
+.top__menu .top__sign {
+  top: 5px;
+  right: -6px;
 }
 .sheet__account {
   display: flex;

@@ -64,8 +64,8 @@
     (preview.csp ??= []).push(`${event.violatedDirective} blocked ${event.blockedURI || "inline"}`);
   });
 
-  /** The records, with their times made real. @type {Json[]} */
-  const records = state.records.map((/** @type {Json} */ record) => {
+  /** A record with its times made real. */
+  const real = (/** @type {Json} */ record) => {
     const at = (/** @type {number | null | undefined} */ time) =>
       typeof time === "number" ? now + time : time;
     const times = Object.fromEntries(
@@ -85,7 +85,16 @@
         : record.redeem,
       times,
     };
-  });
+  };
+  /** @type {Json[]} */
+  const records = state.records.map(real);
+  /** As the page stores them: without what the server says of them. */
+  const stored = (/** @type {Json[]} */ kept) =>
+    JSON.stringify(
+      kept.map((record) =>
+        Object.fromEntries(Object.entries(record).filter(([key]) => key !== "answer")),
+      ),
+    );
 
   /** @param {string} amount NIM, as a user typed it, to luna */
   const luna = (amount) => {
@@ -178,8 +187,20 @@
    * @returns {[number, unknown] | "offline"}
    */
   const answer = (method, url, body) => {
-    const path = url.pathname;
-    const [, , group = "", first = "", second = ""] = path.split("/");
+    if (method === "GET" && url.pathname === "/api/bridges") {
+      // The bridge of the state first, as that is where the root has to lead here.
+      const own = (/** @type {Json} */ one) => (one.name === config.evm.name ? 0 : 1);
+      const bridges = [...config.bridges].sort((a, b) => own(a) - own(b));
+      return [200, { bridges }];
+    }
+    // All else is asked of a bridge, by its name: "/api/polygon/status".
+    const [, , asked = "", ...rest] = url.pathname.split("/");
+    if (asked !== config.evm.name) {
+      console.error(`preview: ${method} ${url.pathname} asks another bridge than the page's`);
+      return [404, { error: `This server has no bridge named ${asked}.`, code: "no-bridge" }];
+    }
+    const path = `/api/${rest.join("/")}`;
+    const [group = "", first = "", second = ""] = rest;
     const chain = config.evm.chain_id;
     const bridge = config.contracts.evm_bridge;
     if (method === "GET") {
@@ -308,11 +329,13 @@
     const method = (
       init?.method ?? (input instanceof Request ? input.method : "GET")
     ).toUpperCase();
-    preview.asked.push(url.pathname);
-    if (url.pathname === "/api/status" && status === "waits") return new Promise(() => {});
+    // What is asked, without the name of the bridge: "/api/status".
+    const what = url.pathname.replace(/^\/api\/[^/]+\//, "/api/");
+    preview.asked.push(what);
+    if (what === "/api/status" && status === "waits") return new Promise(() => {});
     preview.pending += 1;
     try {
-      const wait = slow && url.pathname.startsWith(slow) ? slowness : 5;
+      const wait = slow && what.startsWith(slow) ? slowness : 5;
       await new Promise((resolve) => setTimeout(resolve, wait));
       const body = typeof init?.body === "string" ? JSON.parse(init.body) : {};
       const result = answer(method, url, body);
@@ -335,14 +358,12 @@
     "nimiq-bridge:session",
     JSON.stringify({ nimiq: session.nimiq, walletId: session.wallet, welcomed: session.welcomed }),
   );
-  localStorage.setItem(
-    `nimiq-bridge:${config.scope}`,
-    JSON.stringify(
-      records.map((record) =>
-        Object.fromEntries(Object.entries(record).filter(([key]) => key !== "answer")),
-      ),
-    ),
-  );
+  localStorage.setItem(`nimiq-bridge:${config.scope}`, stored(records));
+  for (const { scope } of config.bridges) {
+    if (scope !== config.scope && state.elsewhere.length) {
+      localStorage.setItem(`nimiq-bridge:${scope}`, stored(state.elsewhere.map(real)));
+    }
+  }
   if (state.view)
     history.replaceState(null, "", `${location.pathname}${location.search}#${state.view}`);
 
@@ -395,6 +416,8 @@
           case "eth_sendTransaction":
             if (wallet.fails === "declined") throw fail(4001, "User rejected the request.");
             if (wallet.fails === "busy") throw fail(-32002, "Already processing a request.");
+            // Its window is open, and the user has not answered.
+            if (wallet.fails === "waits") return new Promise(() => {});
             return `0x${"ee".repeat(32)}`;
           default:
             throw fail(-32601, `The wallet does not know ${method}.`);

@@ -663,6 +663,69 @@ export const EXPECTED: Record<string, Expected> = {
       "Mint wNIMSecond approval, in MetaMask, once the lock has crossed. Minting costs gas.",
     ],
   },
+  // A server with two bridges. The canvas has none of these.
+  "S1-bridges": {
+    view: "new",
+    texts: ["Savings, NQ07 K3TB … T2GY", "You lock, in NIM", "You receive, in wNIM"],
+    desktop: [
+      "Nimiq Bridge / Polygon Amoy Bridge with Polygon Amoy Ethereum Sepolia Transfer History Status Configuration",
+    ],
+  },
+  "S2-bridges-menu": {
+    view: "new",
+    texts: ["Savings, NQ07 K3TB … T2GY", "You lock, in NIM"],
+    tablet: [
+      "Nimiq Bridge Transfer History Status Configuration Bridge with Polygon Amoy Ethereum Sepolia",
+    ],
+  },
+  "S3-bridges-phone": {
+    view: "new",
+    texts: ["Savings, NQ07 K3TB … T2GY", "Switch accounts in MetaMask. This page follows."],
+    phone: [
+      "Transfer History Status Configuration Bridge with Polygon Amoy Ethereum Sepolia Savings, NQ07 K3TB … T2GY 48,250.5 NIM",
+    ],
+  },
+  "S4-elsewhere": {
+    view: "new",
+    texts: ["48,250.5 NIM", "3,000 wNIM and 0.0418 ETH for gas", "You lock, in NIM"],
+    desktop: ["Nimiq Bridge / Ethereum Sepolia Transfer History Status Configuration"],
+  },
+  "S5-elsewhere-open": {
+    view: "new",
+    texts: ["48,250.5 NIM", "3,000 wNIM and 0.0418 ETH for gas", "You lock, in NIM"],
+    desktop: [
+      "Nimiq Bridge / Ethereum Sepolia Bridge with Polygon Amoy 1 open transfer Ethereum Sepolia Transfer History Status Configuration",
+    ],
+  },
+  "S6-elsewhere-menu": {
+    view: "new",
+    texts: ["48,250.5 NIM", "3,000 wNIM and 0.0418 ETH for gas", "You lock, in NIM"],
+    tablet: [
+      "Nimiq Bridge Transfer History Status Configuration Bridge with Polygon Amoy 1 open transfer Ethereum Sepolia",
+    ],
+    phone: [
+      "Transfer History Status Configuration Bridge with Polygon Amoy 1 open transfer Ethereum Sepolia Savings, NQ07 K3TB … T2GY",
+    ],
+  },
+  // The view is that of the lock before the wallet was asked: the model presses no "Mint wNIM".
+  "S8-bridges-asking": {
+    view: "ready",
+    texts: ["Locked, in NIM", "12,500", "Ready to mint, in wNIM"],
+    desktop: ["Nimiq Bridge / Polygon Amoy Bridge with Polygon Amoy Ethereum Sepolia Transfer"],
+  },
+  "S7-bridges-narrow": {
+    view: "done",
+    texts: [
+      "35,750.5 NIM",
+      "15,500 wNIM and 2.4183 ETH for gas",
+      "Locked, in NIM",
+      "12,500",
+      "You received, in wNIM",
+      "New transferCompleted in 8:02.",
+      "View on Etherscan",
+    ],
+    desktop: ["Nimiq Bridge / Ethereum Sepolia Transfer History Status Configuration"],
+  },
   "N4-ethereum": {
     view: "done",
     texts: [

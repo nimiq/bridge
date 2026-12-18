@@ -90,7 +90,7 @@ test("one connected side gets its balance", async () => {
     await page.session.refreshBalances();
     assert.deepEqual(
       page.server.asked.map(({ what, query: asked }) => [what, asked]),
-      [["GET /api/accounts", query]],
+      [["GET /api/polygon/accounts", query]],
     );
     assert.deepEqual(page.session.getBalances(), balances, side);
     closePage();
@@ -108,7 +108,7 @@ test("one connected side gets its balance", async () => {
 /** A server whose answers about balances wait until they are let go, in any order. */
 function held(page: Page) {
   const asked: { query: Asked["query"]; answer: (answer: Answer) => Promise<void> }[] = [];
-  page.server.answers["GET /api/accounts"] = ({ query }) =>
+  page.server.answers["GET /api/polygon/accounts"] = ({ query }) =>
     new Promise<Answer>((resolve) => {
       const answer = async (given: Answer) => {
         resolve(given);
@@ -241,7 +241,7 @@ test("a server that hangs does not keep the balances from being asked for again"
   limit.abort();
   await settle();
   vi.stubGlobal("fetch", fetch);
-  page.server.answers["GET /api/accounts"] = [200, { nim_luna: 5, ...ON_EVM }];
+  page.server.answers["GET /api/polygon/accounts"] = [200, { nim_luna: 5, ...ON_EVM }];
   await page.session.renewBalances();
   assert.equal(asked, 1);
   assert.deepEqual(page.session.getBalances(), { nim_luna: 5, ...ON_EVM });
@@ -300,12 +300,15 @@ test("the Nimiq side does not wait for an EVM wallet that does not answer", asyn
 test("the server's spelling of the EVM account is kept, and the last balances if it fails", async () => {
   const page = await openPage({ connect: ["nimiq"] });
   page.provider.account = METAMASK.toLowerCase();
-  page.server.answers["GET /api/accounts"] = [200, { nimiq: SAVINGS, nim_luna: 4, ...ON_EVM }];
+  page.server.answers["GET /api/polygon/accounts"] = [
+    200,
+    { nimiq: SAVINGS, nim_luna: 4, ...ON_EVM },
+  ];
   await page.session.connectEvm(page.choice);
   await settle();
   assert.equal(page.session.getSession().evm, METAMASK);
 
-  page.server.answers["GET /api/accounts"] = "offline";
+  page.server.answers["GET /api/polygon/accounts"] = "offline";
   await page.session.refreshBalances();
   assert.deepEqual(page.session.getBalances(), { nim_luna: 4, ...ON_EVM });
 });

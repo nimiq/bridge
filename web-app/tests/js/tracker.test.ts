@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { afterEach, test, vi } from "vite-plus/test";
 
+import { setContext } from "../../frontend/src/context.ts";
 import { historyView } from "../../frontend/src/history-view.ts";
 import { Store } from "../../frontend/src/store.ts";
 import { follow, init } from "../../frontend/src/tracker.ts";
@@ -27,6 +28,7 @@ function storeWith(record: TransferRecord) {
     "test",
   );
   store.add(record);
+  setContext(CONFIG);
   init(store);
   return store;
 }
@@ -115,7 +117,7 @@ test("a server that does not say in time what became of a mint or release ends n
     let hangs = true;
     let asked = 0;
     globalThis.fetch = async (path, options) => {
-      if (!(path as string).startsWith("/api/transactions/")) {
+      if (!(path as string).startsWith("/api/polygon/transactions/")) {
         return new Response(JSON.stringify(answers[record.kind]));
       }
       asked += 1;
@@ -176,11 +178,11 @@ async function started(options: Parameters<typeof openPage>[0] = {}) {
 test("the balances are asked for each half minute, and when the page is seen again", async () => {
   for (const connect of [["nimiq", "evm"], ["evm"]] as ("nimiq" | "evm")[][]) {
     const { session, server, timesAsked, pass, hide } = await started({ connect });
-    const asked = () => timesAsked("GET /api/accounts");
+    const asked = () => timesAsked("GET /api/polygon/accounts");
     const before = asked();
     // Gas arrives in the meantime.
     const gas = { evm: session.getSession().evm, wnim_luna: 0, native_wei: "1000000000000000000" };
-    server.answers["GET /api/accounts"] = [200, gas];
+    server.answers["GET /api/polygon/accounts"] = [200, gas];
     await pass(29);
     assert.equal(asked(), before);
     await pass(1);
@@ -207,18 +209,18 @@ test("transfers are followed while an EVM wallet does not say which account it h
   vi.useFakeTimers({ toFake: ["setInterval"] });
   const page = await openPage({ connect: [], restore: false, stored, records: [lock()] });
   page.provider.user.eth_accounts = () => new Promise(() => {});
-  page.server.answers["GET /api/locks/"] = [200, { phase: "included", ...LOCK_HEIGHTS }];
+  page.server.answers["GET /api/polygon/locks/"] = [200, { phase: "included", ...LOCK_HEIGHTS }];
   // As main.ts starts them.
   void page.session.restore();
   page.tracker.start();
   await settle();
   assert.equal(page.store.get("the-lock")!.state!.phase, "included");
   const asked = () => page.server.asked.map(({ what }) => what.replace(/[0-9a-f]{64}/, ""));
-  assert.deepEqual(asked().toSorted(), ["GET /api/accounts", "GET /api/locks/"]);
+  assert.deepEqual(asked().toSorted(), ["GET /api/polygon/accounts", "GET /api/polygon/locks/"]);
   page.server.asked = [];
   vi.advanceTimersByTime(30_000);
   await settle();
-  assert.deepEqual(asked().toSorted(), ["GET /api/accounts", "GET /api/locks/"]);
+  assert.deepEqual(asked().toSorted(), ["GET /api/polygon/accounts", "GET /api/polygon/locks/"]);
 
   // What others sent is looked up once both accounts are known, without a round in between.
   assert.deepEqual(page.tracker.foreignTransfers(), []);
