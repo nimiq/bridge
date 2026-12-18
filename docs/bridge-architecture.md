@@ -857,6 +857,12 @@ id 11155111)**; § 6.5 lists what differs there.
 
 - ERC-20 `WrappedNIM` (`wNIM`) with NIM's 5 decimals, so one base unit is one luna; OpenZeppelin
   `Ownable2Step`.
+- ERC-2612 `permit` (OpenZeppelin `ERC20Permit`): a holder approves a spender by signature, and
+  anyone submits it, so a relay such as `nimiq/gasless-transfer` can move wNIM for an account
+  without gas. Permits and mint authorizations share the domain of step 4 below. It is named
+  `Nimiq Bridge`, not after the token as most permits are, so clients must read it from
+  `eip712Domain()` (EIP-5267) rather than assume `name()`. Permits are ECDSA only: a contract
+  wallet uses `approve`.
 - Owner wiring: `setOracle(address)`, `setNimiqBridgeAddress(address)` (the Nimiq bridge's 20 raw
   bytes as an EVM `address`), `setNimiqNetworkId(uint8)` (non-zero; `mint` refuses to run until
   set), and `setLockParser(uint16 version, address parser)`: the `ILockParser` contract that reads
@@ -915,8 +921,8 @@ id 11155111)**; § 6.5 lists what differs there.
   directly. A simplified verifier rejects valid core-rs proofs.
 
 - `mintNonces(address)` — the last mint nonce consumed by a destination. It lives in its **own
-  mapping**, under its own name: if wNIM ever adds `ERC20Permit`, a shared counter would let every
-  permit invalidate a pending lock, and the permit's `nonces(address)` would clash with the getter.
+  mapping**, apart from the permits' `nonces(address)`: a shared counter would let every permit
+  invalidate a pending lock.
 - `burn(bytes target, uint256 nimiq_nonce, uint256 amount)` — requires a 20-byte target other
   than the Nimiq bridge, which cannot pay itself, and the zero address, which no key signs for;
   `0 < nimiq_nonce < 2^64`, the nonces a release can carry; and `0 < amount ≤ 2^53 − 1`, in luna,

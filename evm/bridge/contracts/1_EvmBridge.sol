@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 pragma solidity ^0.8.24;
 import "@openzeppelin/contracts/token/ERC20/ERC20.sol";
+import "@openzeppelin/contracts/token/ERC20/extensions/ERC20Permit.sol";
 import "@openzeppelin/contracts/access/Ownable2Step.sol";
 import "@openzeppelin/contracts/utils/cryptography/ECDSA.sol";
-import "@openzeppelin/contracts/utils/cryptography/EIP712.sol";
 import "@openzeppelin/contracts/utils/cryptography/SignatureChecker.sol";
 import "./1_ILockParser.sol";
 import "@nimiq/evm-oracle/contracts/1_IOracle.sol";
@@ -12,7 +12,11 @@ import "./4_MmrVerifier.sol";
 import "@nimiq/blake2b/contracts/Blake2b.sol";
 
 
-contract EvmBridge is ERC20, Ownable2Step, EIP712 {
+/// @notice wNIM, minted for locks on Nimiq and burned for releases there. Holders can approve a
+///         spender by signature (ERC-2612 `permit`), so a relay can move wNIM for an account that
+///         holds no gas. Permits and mint authorizations share one EIP-712 domain, named
+///         "Nimiq Bridge" and not after the token: read it from `eip712Domain()`.
+contract EvmBridge is ERC20, ERC20Permit, Ownable2Step {
 
     /// @notice A lock was minted: `nonce` is now the destination's last consumed nonce, `leaf` is
     ///         the lock's history-tree leaf, by which its mint can be looked up, and `amount` is
@@ -45,9 +49,8 @@ contract EvmBridge is ERC20, Ownable2Step, EIP712 {
     mapping(uint16 => address) public lockParsers;
 
     /// @notice The last mint nonce each destination has consumed. A lock must carry exactly the
-    ///         next one. It is the bridge's own counter, not OpenZeppelin `Nonces`, and not named
-    ///         `nonces`, so an ERC-20 permit added later neither consumes a pending lock's nonce
-    ///         nor clashes with this getter.
+    ///         next one. It is the bridge's own counter, apart from the permits' `nonces`, so a
+    ///         permit never consumes a pending lock's nonce.
     mapping(address => uint64) public mintNonces;
 
     /// @notice EIP-712 type of the authorization a destination signs for `mintWithSignature`.
@@ -57,7 +60,7 @@ contract EvmBridge is ERC20, Ownable2Step, EIP712 {
     ///      of more could never be released.
     uint256 internal constant MAX_LUNA = 2**53 - 1;
 
-    constructor() ERC20("WrappedNIM", "wNIM") Ownable(msg.sender) EIP712("Nimiq Bridge", "1") {
+    constructor() ERC20("WrappedNIM", "wNIM") ERC20Permit("Nimiq Bridge") Ownable(msg.sender) {
         // Fail deployment on chains without the EIP-152 precompile rather than ship a bridge that
         // can never verify a proof.
         require(Blake2b.selfTest(), "blake2f unavailable");

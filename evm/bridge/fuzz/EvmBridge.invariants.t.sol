@@ -12,11 +12,12 @@ import "../tests/MockOracle.sol";
 ///         with a signature, by the destination or another account, with the destination's next
 ///         nonce, an old one or one ahead, and submitted again later. Faulty locks carry one fault
 ///         each, in the transaction or its header, that keeps them from minting, and are submitted
-///         as their destination would. wNIM is burned and moved between accounts. After each call
+///         as their destination would. wNIM is burned and moved between accounts, by their own
+///         transfers and by permits another account spends. After each call
 ///         the handler records whether it behaved: a lock mints exactly when it has no fault,
 ///         carries its destination's next nonce and comes from the destination, by its call or its
 ///         signature, and then moves the supply, the balance and the nonce by that lock alone; a
-///         burn or a transfer moves the balances by its amount.
+///         burn or a transfer moves the balances by its amount, and a permit no mint nonce.
 contract BridgeHandler is Test {
     uint8 internal constant NETWORK = 5;
     uint8 internal constant OTHER_NETWORK = 6;
@@ -170,6 +171,55 @@ contract BridgeHandler is Test {
             _require(moved && balanced, "a transfer moved the balances by something else than its amount");
         } catch {
             _violate("a transfer within the balance reverted");
+        }
+    }
+
+    /// @notice An actor signs a permit for a spender, who submits it and moves exactly that wNIM to
+    ///         another actor or back.
+    function permitAndTransfer(uint256 from, uint256 to, uint256 by, uint256 amount) external {
+        address a = actors[from % actors.length];
+        address b = actors[to % actors.length];
+        address spender = actors[by % actors.length];
+        uint256 balanceA = bridge.balanceOf(a);
+        uint256 balanceB = bridge.balanceOf(b);
+        uint64 mintNonce = bridge.mintNonces(a);
+        amount = bound(amount, 0, balanceA);
+        if (!_permit(keys[from % keys.length], a, spender, amount)) return;
+        vm.prank(spender);
+        try bridge.transferFrom(a, b, amount) returns (bool moved) {
+            bool balanced = a == b
+                ? bridge.balanceOf(a) == balanceA
+                : bridge.balanceOf(a) == balanceA - amount && bridge.balanceOf(b) == balanceB + amount;
+            _require(
+                moved && balanced && bridge.allowance(a, spender) == 0,
+                "a permitted transfer moved the balances or left an allowance by something else than its amount"
+            );
+        } catch {
+            _violate("a permitted transfer within the balance reverted");
+        }
+        _require(bridge.mintNonces(a) == mintNonce, "a permit moved a mint nonce");
+    }
+
+    /// @dev `spender` submits a permit of `amount` by `owner`, signed with `key`; returns whether it
+    ///      was accepted.
+    function _permit(uint256 key, address owner, address spender, uint256 amount) internal returns (bool ok) {
+        bytes32 permitHash = keccak256(
+            abi.encode(
+                keccak256("Permit(address owner,address spender,uint256 value,uint256 nonce,uint256 deadline)"),
+                owner,
+                spender,
+                amount,
+                bridge.nonces(owner),
+                block.timestamp
+            )
+        );
+        bytes32 digest = keccak256(abi.encodePacked(hex"1901", bridge.DOMAIN_SEPARATOR(), permitHash));
+        (uint8 v, bytes32 r, bytes32 s) = vm.sign(key, digest);
+        vm.prank(spender);
+        try bridge.permit(owner, spender, amount, block.timestamp, v, r, s) {
+            ok = true;
+        } catch {
+            _violate("a permit its owner signed reverted");
         }
     }
 
@@ -378,7 +428,7 @@ contract BridgeHandler is Test {
 }
 
 /// @notice The EvmBridge's invariants over any sequence of mints, signed mints, resubmissions,
-///         faulty locks, burns and transfers: wNIM exists only for locks to this bridge minted
+///         faulty locks, burns, transfers and permits: wNIM exists only for locks to this bridge minted
 ///         once, each with its destination's next nonce, less what was burned.
 contract EvmBridgeInvariants is Vectors {
     EvmBridge internal bridge;
@@ -406,20 +456,21 @@ contract EvmBridgeInvariants is Vectors {
         bridge.setLockParser(3, address(new LockParser()));
 
         handler = new BridgeHandler(bridge, oracle, nimiqBridge, format);
-        bytes4[] memory selectors = new bytes4[](5);
+        bytes4[] memory selectors = new bytes4[](6);
         selectors[0] = BridgeHandler.lock.selector;
         selectors[1] = BridgeHandler.faulty.selector;
         selectors[2] = BridgeHandler.resubmit.selector;
         selectors[3] = BridgeHandler.burn.selector;
         selectors[4] = BridgeHandler.transfer.selector;
+        selectors[5] = BridgeHandler.permitAndTransfer.selector;
         targetSelector(FuzzSelector({addr: address(handler), selectors: selectors}));
         targetContract(address(handler));
     }
 
     /// @notice A lock mints exactly when it has no fault, carries its destination's next nonce and
     ///         comes from the destination, by its call or its signature, and moves the supply, the
-    ///         balance and the nonce by that lock alone; every burn and transfer within a balance
-    ///         moves the balances by its amount.
+    ///         balance and the nonce by that lock alone; every burn and transfer within a balance,
+    ///         permitted ones included, moves the balances by its amount.
     function invariant_everyCallBehaves() public view {
         assertEq(handler.violation(), "");
     }
