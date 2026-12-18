@@ -1,0 +1,6 @@
+minimumReleaseAge: 4320
+minimumReleaseAgeStrict: true
+overrides:
+  vite@*: npm:@voidzero-dev/vite-plus-core@8.4.2000
+  vitest@*: 5.1.2
+  typescript: npm:typescript-native-bridge@6.0.3-bridge.23.tsgo.7.0.2
