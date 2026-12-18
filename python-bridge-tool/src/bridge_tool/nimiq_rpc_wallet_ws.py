@@ -38,7 +38,7 @@ class NimiqWalletRPC:
         """
         self.rpc_url = rpc_url
         self.request_id = 0
-        logger.info(f"Initialized Nimiq wallet RPC client: {rpc_url}")
+        logger.debug(f"Initialized Nimiq wallet RPC client: {rpc_url}")
 
     def _format_validity_height(self, validity_height: int) -> str:
         """Format validity height for RPC calls.

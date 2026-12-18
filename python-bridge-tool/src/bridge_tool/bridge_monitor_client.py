@@ -105,7 +105,7 @@ class BridgeMonitorClient:
         self.base_url = config.bridge_monitor_url.rstrip("/")
         self.config = config
         self.session: aiohttp.ClientSession | None = None
-        logger.info(f"Initialized BridgeMonitorClient with base URL: {self.base_url}")
+        logger.debug(f"Initialized BridgeMonitorClient with base URL: {self.base_url}")
 
     async def _ensure_session(self) -> aiohttp.ClientSession:
         if self.session is None or self.session.closed:

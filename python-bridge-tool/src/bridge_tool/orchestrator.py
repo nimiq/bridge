@@ -42,7 +42,7 @@ class BridgeOrchestrator(WalletFlow):
         self.nimiq_client = NimiqClient(config)
         self.monitor_client = BridgeMonitorClient(config)
 
-        logger.info("BridgeOrchestrator initialized")
+        logger.debug("BridgeOrchestrator initialized")
 
     async def initialize(self) -> None:
         """Initialize connections to all services.
@@ -73,7 +73,7 @@ class BridgeOrchestrator(WalletFlow):
         try:
             await self.nimiq_client.disconnect()
             await self.monitor_client.close()
-            logger.info("BridgeOrchestrator cleanup completed")
+            logger.debug("BridgeOrchestrator cleanup completed")
         except Exception as e:
             logger.warning(f"Error during cleanup: {e}")
 

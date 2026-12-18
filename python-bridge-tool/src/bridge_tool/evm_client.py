@@ -121,7 +121,7 @@ class EvmClient(EvmBurnMixin, EvmMintMixin):
         if config.evm_private_key:
             self._load_account()
 
-        logger.info(
+        logger.debug(
             f"EvmClient initialized for account {self.account.address if self.account else 'none'} "
             f"on {self.network_config.network_id} (chain_id: {self.chain_id})"
         )

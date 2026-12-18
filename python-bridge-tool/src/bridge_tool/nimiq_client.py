@@ -57,7 +57,7 @@ class NimiqClient(NimiqReleaseMixin, NimiqLockMixin):
         self.network_config = get_network_config(config.network_id)
         self.nimiq_network_id = get_nimiq_network_id(config.network_id)
 
-        logger.info(
+        logger.debug(
             "Initializing Nimiq client",
             extra={
                 "rpc_url": self.rpc_url,
