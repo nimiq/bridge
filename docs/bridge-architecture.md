@@ -652,6 +652,11 @@ Consequences:
   redeemer are the same person. The redeemer's key is the user's own, and the wallet redeems the
   transfer it created, identified by its transaction, never "the next record for nonce *k*".
   Sending to another party through the bridge is not a supported use.
+- **An open burn authorization holds its release nonce.** A sponsor can submit a
+  `BurnAuthorization` at any time until its deadline. If the holder meanwhile burns to the same
+  target with the same release nonce, both can be mined and one burn's wNIM is lost. Wallets sign
+  short deadlines, and before another burn to that target wait for the authorization to be used or
+  to expire, or cancel it on chain by consuming its nonce, for example with a permit of zero.
 - **Never sign for a lock you did not create.** An attacker can lock dust with a user's next
   nonce and ask the user to sign a mint authorization for it; if signed, the user's own pending
   lock is lost. Wallets show the lock's transaction and amount, and refuse locks they have no
@@ -772,7 +777,7 @@ bridge transaction; any sponsor is a separate service.
 - **Nimiq transaction validity.** A signed Nimiq release expires after the protocol's validity
   window (`Policy::TRANSACTION_VALIDITY_WINDOW`, 7,200 blocks, about two hours), long before its
   oracle slot is overwritten. It is then re-signed against a fresh proof. EVM transactions and
-  EIP-712 authorizations do not expire on their own.
+  mint authorizations do not expire on their own; burn authorizations and permits carry a deadline.
 - **Relayer downtime.** The EVM oracle accepts headers only in order, so after an outage the
   relayer submits the backlog, several per transaction. Nothing is skipped; the cost is one header
   per header interval missed: per 60 Nimiq blocks, or per 43,200 for an oracle of election blocks.
@@ -859,7 +864,7 @@ id 11155111)**; § 6.5 lists what differs there.
   `Ownable2Step`.
 - ERC-2612 `permit` (OpenZeppelin `ERC20Permit`): a holder approves a spender by signature, and
   anyone submits it, so a relay such as `nimiq/gasless-transfer` can move wNIM for an account
-  without gas. Permits and mint authorizations share the domain of step 4 below. It is named
+  without gas. Permits share the domain of the mint authorizations (step 4 below). It is named
   `Nimiq Bridge`, not after the token as most permits are, so clients must read it from
   `eip712Domain()` (EIP-5267) rather than assume `name()`. Permits are ECDSA only: a contract
   wallet uses `approve`.
@@ -932,6 +937,14 @@ id 11155111)**; § 6.5 lists what differs there.
   emits `TokensBurned(to, nimiq_nonce, amount, chain_id)` for wallets and explorers: it is indexed
   by target and stays on the bridge's address when the oracle is replaced. The relayer never reads
   it. Whether the nonce is the target's next one is for Nimiq to check, not the contract.
+- `burnWithAuthorization(address from, bytes20 target, uint256 nimiq_nonce, uint256 amount,
+  uint256 deadline, bytes signature)` — the same burn of `from`'s wNIM, submitted by anyone, who
+  pays the gas. `from` signs the EIP-712 struct `BurnAuthorization(address from, bytes20 target,
+  uint256 nimiqNonce, uint256 amount, uint256 nonce, uint256 deadline)` under the domain of the
+  mint authorizations, with ECDSA or EIP-1271 as there. `nonce` is `nonces(from)`, the sequence
+  permits use: the contract does not check the release nonce, so that nonce alone could not keep
+  an authorization from burning twice. The deadline bounds how long a sponsor can hold an
+  authorization back (§ 4.3). It carries no fee, like `mintWithSignature`.
 - **`Blake2b` library** (`evm/blake2b/contracts/Blake2b.sol`, one package, `@nimiq/blake2b`, that
   both Hardhat projects import): Blake2b-256 over the EIP-152 `blake2f` precompile at `0x09`,
   unkeyed, 32-byte digest.
@@ -1234,9 +1247,6 @@ configuration picks the chain, and the deployment which headers the EvmOracle st
 
 **Open design questions.**
 
-- **Burn direction.** A `burnWithAuthorization` so burns can be sponsored; if added, its signed
-  message covers target, amount and nonce, unless the contract assigns the nonce itself. The EVM
-  contract checks only a burn nonce's range, not that it is the target's next.
 - **Separate signer and recipient** fields in the lock, which would let a lock pay an address that
   cannot consent.
 - **EIP-3009** transfer authorizations (`transferWithAuthorization`, `receiveWithAuthorization`)

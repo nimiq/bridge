@@ -17,7 +17,7 @@ import "../tests/MockOracle.sol";
 ///         the handler records whether it behaved: a lock mints exactly when it has no fault,
 ///         carries its destination's next nonce and comes from the destination, by its call or its
 ///         signature, and then moves the supply, the balance and the nonce by that lock alone; a
-///         burn or a transfer moves the balances by its amount, and a permit no mint nonce.
+///         burn or a transfer moves the balances by its amount, and a permit or burn no mint nonce.
 contract BridgeHandler is Test {
     uint8 internal constant NETWORK = 5;
     uint8 internal constant OTHER_NETWORK = 6;
@@ -135,8 +135,8 @@ contract BridgeHandler is Test {
         if (made.length > 0) _submit(which % made.length, how);
     }
 
-    /// @notice An actor burns part of its wNIM.
-    function burn(uint256 actor, uint256 amount, uint256 nimiqNonce, bytes20 target) external {
+    /// @notice An actor burns part of its wNIM, itself or with an authorization another submits.
+    function burn(uint256 actor, uint256 amount, uint256 nimiqNonce, bytes20 target, bool signed) external {
         address from = actors[actor % actors.length];
         uint256 balance = bridge.balanceOf(from);
         if (balance == 0) return;
@@ -144,16 +144,54 @@ contract BridgeHandler is Test {
         nimiqNonce = bound(nimiqNonce, 1, type(uint64).max);
         if (target == bytes20(0) || target == nimiqBridge) target = SENDER;
         uint256 supply = bridge.totalSupply();
-        vm.prank(from);
-        try bridge.burn(abi.encodePacked(target), nimiqNonce, amount) {
+        uint64 mintNonce = bridge.mintNonces(from);
+        if (_sendBurn(actor % actors.length, target, nimiqNonce, amount, signed)) {
             burned += amount;
             _require(
                 bridge.totalSupply() == supply - amount && bridge.balanceOf(from) == balance - amount,
                 "a burn moved the supply or the balance by something else than its amount"
             );
-        } catch {
+            _require(bridge.mintNonces(from) == mintNonce, "a burn moved a mint nonce");
+        } else {
             _violate("a burn within the balance reverted");
         }
+    }
+
+    /// @dev Burns `amount` of actor `i`'s wNIM: by its own call or, if `signed`, with its
+    ///      authorization, which the next actor submits twice and which must burn only once.
+    function _sendBurn(uint256 i, bytes20 target, uint256 nimiqNonce, uint256 amount, bool signed)
+        internal
+        returns (bool ok)
+    {
+        address from = actors[i];
+        if (!signed) {
+            vm.prank(from);
+            try bridge.burn(abi.encodePacked(target), nimiqNonce, amount) {
+                ok = true;
+            } catch {}
+            return ok;
+        }
+        bytes32 burnHash = keccak256(
+            abi.encode(
+                bridge.BURN_AUTHORIZATION_TYPEHASH(),
+                from,
+                target,
+                nimiqNonce,
+                amount,
+                bridge.nonces(from),
+                block.timestamp
+            )
+        );
+        bytes memory signature =
+            _sign(keys[i], keccak256(abi.encodePacked(hex"1901", bridge.DOMAIN_SEPARATOR(), burnHash)));
+        vm.startPrank(actors[(i + 1) % actors.length]);
+        try bridge.burnWithAuthorization(from, target, nimiqNonce, amount, block.timestamp, signature) {
+            ok = true;
+        } catch {}
+        try bridge.burnWithAuthorization(from, target, nimiqNonce, amount, block.timestamp, signature) {
+            _violate("a burn authorization burned twice");
+        } catch {}
+        vm.stopPrank();
     }
 
     /// @notice An actor moves wNIM to another, or to itself.

@@ -14,8 +14,8 @@ import "@nimiq/blake2b/contracts/Blake2b.sol";
 
 /// @notice wNIM, minted for locks on Nimiq and burned for releases there. Holders can approve a
 ///         spender by signature (ERC-2612 `permit`), so a relay can move wNIM for an account that
-///         holds no gas. Permits and mint authorizations share one EIP-712 domain, named
-///         "Nimiq Bridge" and not after the token: read it from `eip712Domain()`.
+///         holds no gas. Permits and the mint and burn authorizations share one EIP-712 domain,
+///         named "Nimiq Bridge" and not after the token: read it from `eip712Domain()`.
 contract EvmBridge is ERC20, ERC20Permit, Ownable2Step {
 
     /// @notice A lock was minted: `nonce` is now the destination's last consumed nonce, `leaf` is
@@ -55,6 +55,12 @@ contract EvmBridge is ERC20, ERC20Permit, Ownable2Step {
 
     /// @notice EIP-712 type of the authorization a destination signs for `mintWithSignature`.
     bytes32 public constant MINT_AUTHORIZATION_TYPEHASH = keccak256("MintAuthorization(bytes32 leaf)");
+
+    /// @notice EIP-712 type of the authorization a holder signs for `burnWithAuthorization`. `nonce`
+    ///         is the holder's next one in `nonces`, which permits share.
+    bytes32 public constant BURN_AUTHORIZATION_TYPEHASH = keccak256(
+        "BurnAuthorization(address from,bytes20 target,uint256 nimiqNonce,uint256 amount,uint256 nonce,uint256 deadline)"
+    );
 
     /// @dev The most a Nimiq transaction carries, in luna: core-rs's `Coin::MAX_SAFE_VALUE`. A burn
     ///      of more could never be released.
@@ -124,29 +130,64 @@ contract EvmBridge is ERC20, ERC20Permit, Ownable2Step {
      * @param amount Amount to burn, in luna
      */
     function burn(bytes memory target, uint256 nimiq_nonce, uint256 amount) external {
+        require(target.length == 20, "Target must be 20 bytes");
+        _burnAndForward(msg.sender, bytes20(target), nimiq_nonce, amount);
+    }
+
+    /**
+     * @notice Burn `from`'s wNIM with its EIP-712 `BurnAuthorization`, submitted by anyone.
+     * @dev The release nonce cannot keep an authorization from being used twice, since only Nimiq
+     *      checks it, so each one consumes a nonce of `from`. Until its deadline, an authorization
+     *      that was not submitted still can be: a burn to the same target made in the meantime
+     *      would share its release nonce, and only one of the two could be released. Consuming the
+     *      nonce, with a permit of zero for example, cancels it.
+     * @param from        The holder whose wNIM is burned
+     * @param target      The Nimiq address to release to, as in `burn`
+     * @param nimiq_nonce The target's next release nonce on Nimiq, as in `burn`
+     * @param amount      Amount to burn, in luna
+     * @param deadline    The last block timestamp at which the authorization is valid
+     * @param signature   An ECDSA signature by `from`, or one its contract accepts under EIP-1271.
+     *                    An EOA whose code is delegated (EIP-7702) signs with ECDSA.
+     */
+    function burnWithAuthorization(
+        address from,
+        bytes20 target,
+        uint256 nimiq_nonce,
+        uint256 amount,
+        uint256 deadline,
+        bytes calldata signature
+    ) external {
+        require(block.timestamp <= deadline, "Burn authorization expired");
+        bytes32 digest = _hashTypedDataV4(
+            keccak256(
+                abi.encode(BURN_AUTHORIZATION_TYPEHASH, from, target, nimiq_nonce, amount, _useNonce(from), deadline)
+            )
+        );
+        require(_isAuthorized(from, digest, signature), "Invalid burn authorization");
+        _burnAndForward(from, target, nimiq_nonce, amount);
+    }
+
+    /// @dev Burns `from`'s wNIM and forwards the burn data through the oracle. The caller has
+    ///      checked that `from` consents.
+    function _burnAndForward(address from, bytes20 target, uint256 nimiq_nonce, uint256 amount) internal {
         address nimiqBridge = nimiqBridgeAddress;
         require(oracle != address(0), "Oracle not set");
         require(nimiqBridge != address(0), "Nimiq Bridge address not set");
-        require(target.length == 20, "Target must be 20 bytes");
-        bytes20 targetBytes20;
-        assembly {
-            targetBytes20 := mload(add(target, 0x20))
-        }
         require(
-            targetBytes20 != bytes20(nimiqBridge) && targetBytes20 != bytes20(0),
+            target != bytes20(nimiqBridge) && target != bytes20(0),
             "Nimiq cannot release to this target"
         );
         require(nimiq_nonce > 0 && nimiq_nonce <= type(uint64).max, "Nonce must be a positive u64");
         require(amount > 0, "Amount must be positive");
         require(amount <= MAX_LUNA, "Amount exceeds a Nimiq transaction");
-        _burn(msg.sender, amount);
+        _burn(from, amount);
         // The forwarded data (136 bytes): target ++ nonce ++ amount ++ chain id ++ Nimiq bridge.
         // The oracle tags it with this contract's address, and the relayer commits
         // `source ++ data` (156 bytes) for Nimiq to verify. The chain id lets Nimiq
         // check the source chain; the Nimiq bridge address restricts the release to the
         // bridge account this deployment is wired to.
         bytes memory data = abi.encodePacked(
-            targetBytes20,
+            target,
             nimiq_nonce,
             amount,
             block.chainid,
@@ -154,7 +195,7 @@ contract EvmBridge is ERC20, ERC20Permit, Ownable2Step {
         );
         IOracle(oracle).forward(data);
         // Kept for wallets and explorers; the relayer only reads the oracle's DataForwarded.
-        emit TokensBurned(targetBytes20, nimiq_nonce, amount, block.chainid);
+        emit TokensBurned(target, nimiq_nonce, amount, block.chainid);
     }
 
     /**
@@ -194,7 +235,7 @@ contract EvmBridge is ERC20, ERC20Permit, Ownable2Step {
         bytes calldata signature
     ) external {
         (NimiqUtils.Lock memory lock, bytes32 leaf) = _verifyLock(historicTx, mmrProof, header, index, ring);
-        require(_isAuthorized(lock.destination, leaf, signature), "Invalid mint authorization");
+        require(_isAuthorized(lock.destination, mintAuthorizationDigest(leaf), signature), "Invalid mint authorization");
         _mintLock(lock, leaf);
     }
 
@@ -218,15 +259,14 @@ contract EvmBridge is ERC20, ERC20Permit, Ownable2Step {
         return _hashTypedDataV4(keccak256(abi.encode(MINT_AUTHORIZATION_TYPEHASH, leaf)));
     }
 
-    /// @dev Whether `signature` authorizes minting the lock with `leaf` to `destination`: an ECDSA
-    ///      signature by it, or one it accepts under EIP-1271. ECDSA is tried first because an EOA
-    ///      that delegated its code (EIP-7702) has code but need not implement EIP-1271.
-    function _isAuthorized(address destination, bytes32 leaf, bytes calldata signature) internal view returns (bool) {
-        bytes32 digest = mintAuthorizationDigest(leaf);
+    /// @dev Whether `signature` is `account`'s over `digest`: an ECDSA signature by it, or one it
+    ///      accepts under EIP-1271. ECDSA is tried first because an EOA that delegated its code
+    ///      (EIP-7702) has code but need not implement EIP-1271.
+    function _isAuthorized(address account, bytes32 digest, bytes calldata signature) internal view returns (bool) {
         (address signer, ECDSA.RecoverError err, ) = ECDSA.tryRecover(digest, signature);
         return
-            (err == ECDSA.RecoverError.NoError && signer == destination) ||
-            SignatureChecker.isValidERC1271SignatureNow(destination, digest, signature);
+            (err == ECDSA.RecoverError.NoError && signer == account) ||
+            SignatureChecker.isValidERC1271SignatureNow(account, digest, signature);
     }
 
     /// @dev Proves the lock is committed by a header the oracle holds, parses it, and checks that
