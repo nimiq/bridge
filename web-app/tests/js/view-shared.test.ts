@@ -97,12 +97,18 @@ test("what the wallet answered", () => {
   const rows: [WalletCode | null, During, string | null, string, string?][] = [
     // The last one is the bold start of the text.
     // Hub closed
-    ["hub-closed", "lock", null, "You closed the Nimiq Hub before signing.", "Nothing was locked."],
+    [
+      "hub-closed",
+      "lock",
+      null,
+      "You canceled the Nimiq Hub before signing.",
+      "Nothing was locked.",
+    ],
     [
       "hub-closed",
       "release",
       null,
-      "You closed the Nimiq Hub before signing.",
+      "You canceled the Nimiq Hub before signing.",
       "Nothing was released.",
     ],
     // Hub's window blocked
@@ -118,6 +124,9 @@ test("what the wallet answered", () => {
       HUB_BLOCKED,
       "Allow pop-ups for this page, then click\u00a0again. Nothing was released.",
     ],
+    // The Hub was to open in place of the page, which is still there
+    ["hub-unopened", "lock", "The Nimiq Hub did not open", "Try again. Nothing was locked."],
+    ["hub-unopened", "release", "The Nimiq Hub did not open", "Try again. Nothing was released."],
     // Declined in the EVM wallet
     ["evm-declined", "burn", null, "You declined it in MetaMask.", "Nothing was burned."],
     ["evm-declined", "mint", null, "You declined it in MetaMask.", "Nothing was minted."],

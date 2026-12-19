@@ -299,6 +299,138 @@ const QUIET: FakeServer["answers"] = {
   "POST /api/send/": [200, { tx_hash: SIGNED.hash }],
 };
 
+// ── The browser's tab ──────────────────────────────────────────────────
+
+/** Where the page is, and where the Hub that `PAGE_CONFIG` names. */
+export const PAGE_URL = "http://page/";
+const HUB_ORIGIN = new URL(CONFIG.hub_url).origin;
+
+/** The user agent of MetaMask's app on a phone, as the Hub opens in place of the page there. */
+export const METAMASK_MOBILE =
+  "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 " +
+  "Mobile Safari/537.36 MetaMaskMobile";
+
+/** `window.location`, of a tab. Going anywhere adds to its history: the page does not go. */
+class FakeLocation {
+  #tab: FakeTab;
+
+  constructor(tab: FakeTab) {
+    this.#tab = tab;
+  }
+
+  get #url() {
+    return new URL(this.href);
+  }
+
+  get href() {
+    return this.#tab.current.href;
+  }
+
+  set href(next: string) {
+    this.#tab.referrer = this.origin;
+    this.#tab.entries.push({ href: next, state: null });
+    this.#tab.ahead = [];
+    this.#tab.going = true;
+  }
+
+  get origin() {
+    return this.#url.origin;
+  }
+
+  get pathname() {
+    return this.#url.pathname;
+  }
+
+  get search() {
+    return this.#url.search;
+  }
+
+  get hash() {
+    return this.#url.hash;
+  }
+}
+
+/** `window.history`, of a tab. */
+class FakeHistory {
+  #tab: FakeTab;
+
+  constructor(tab: FakeTab) {
+    this.#tab = tab;
+  }
+
+  get state() {
+    return this.#tab.current.state;
+  }
+
+  replaceState(state: unknown, _title: string, href?: string) {
+    const current = this.#tab.current;
+    current.state = state;
+    if (href) current.href = new URL(href, current.href).href;
+  }
+}
+
+/**
+ * A tab of the browser, across loads of the page: where it is, its history and its session storage.
+ * The Hub opens in it in place of the page, and answers by sending the user back.
+ */
+export class FakeTab {
+  sessionStorage = fakeStorage();
+  /** The page that led here, as `document.referrer` has it. */
+  referrer = "";
+  /** Its history, the current entry last. */
+  entries: { href: string; state: unknown }[] = [{ href: PAGE_URL, state: null }];
+  /** What the user went back from, the nearest entry last. */
+  ahead: { href: string; state: unknown }[] = [];
+  /** Whether the page was sent elsewhere and is still there, as it does not go: until it loads. */
+  going = false;
+  location = new FakeLocation(this);
+  history = new FakeHistory(this);
+
+  get current() {
+    return this.entries.at(-1)!;
+  }
+
+  /** What the page asked the Hub for, while it is there. */
+  get asked(): { command: string; args: unknown[] } | null {
+    const url = new URL(this.location.href);
+    if (url.origin !== HUB_ORIGIN) return null;
+    const hash = new URLSearchParams(url.hash.slice(1));
+    return { command: hash.get("command")!, args: JSON.parse(hash.get("args") ?? "[]") };
+  }
+
+  /** The Hub sends the user back with its answer, as `ok` or as the message of an error. */
+  answer(answer: { ok: unknown } | { error: string }) {
+    const hash = new URLSearchParams(new URL(this.location.href).hash.slice(1));
+    const back = new URL(hash.get("returnURL")!);
+    const reply = new URLSearchParams({
+      id: hash.get("id")!,
+      ...("ok" in answer
+        ? { status: "ok", result: JSON.stringify(answer.ok) }
+        : { status: "error", result: JSON.stringify({ message: answer.error }) }),
+    });
+    back.hash = reply.toString();
+    this.location.href = back.href;
+  }
+
+  /** The user goes back to the page with the browser's button. */
+  goBack() {
+    this.ahead.push(this.entries.pop()!);
+    this.referrer = "";
+  }
+
+  /** And forward again, to where they went back from. */
+  goForward() {
+    this.entries.push(this.ahead.pop()!);
+    this.referrer = "";
+  }
+
+  /** `window.stop`: a page that was sent elsewhere and is still there does not go any more. */
+  stop() {
+    if (this.going) this.entries.pop();
+    this.going = false;
+  }
+}
+
 /** Where the session is kept. The wallet with the id "injected" is `window.ethereum`. */
 export const SESSION_KEY = "nimiq-bridge:session";
 
@@ -316,6 +448,8 @@ export function closePage() {
  * @param stored  the session of the last visit, as localStorage has it
  * @param locks  without them it is a browser that has none
  * @param beside  another tab that is open already: the same storage and server, but its own wallets
+ * @param tab  the tab of the browser, if the page loads in it once more. One in which the user agent
+ *   is that of MetaMask's app: the Hub opens there in place of the page, which leaves for it
  */
 export async function openPage({
   connect = ["nimiq", "evm"],
@@ -324,6 +458,7 @@ export async function openPage({
   records = [],
   locks,
   beside,
+  tab,
 }: {
   connect?: ("nimiq" | "evm")[];
   restore?: boolean;
@@ -331,6 +466,7 @@ export async function openPage({
   records?: TransferRecord[];
   locks?: Locks;
   beside?: { storage: ReturnType<typeof fakeStorage>; server: FakeServer };
+  tab?: FakeTab;
 } = {}) {
   vi.resetModules();
   const server = beside?.server ?? new FakeServer();
@@ -341,23 +477,36 @@ export async function openPage({
   const provider = new FakeProvider();
   const choice: WalletChoice = { id: "io.metamask", name: "MetaMask", provider };
   // What the Hub's client looks at when it is made.
-  const location = { href: "http://page/", search: "", hash: "" };
+  const inTab = tab ?? new FakeTab();
+  // Wherever the tab was sent, it is there by now.
+  inTab.going = false;
   vi.stubGlobal("window", {
     innerWidth: 1000,
     innerHeight: 800,
-    sessionStorage: fakeStorage(),
-    location,
+    sessionStorage: inTab.sessionStorage,
+    location: inTab.location,
+    history: inTab.history,
+    stop: () => inTab.stop(),
     ethereum: provider,
   });
-  vi.stubGlobal("document", Object.assign(new EventTarget(), { hidden: false }));
-  vi.stubGlobal("navigator", { locks });
+  vi.stubGlobal("history", inTab.history);
+  const referrer = inTab.referrer;
+  vi.stubGlobal("document", Object.assign(new EventTarget(), { hidden: false, referrer }));
+  vi.stubGlobal("navigator", { locks, ...(tab && { userAgent: METAMASK_MOBILE }) });
   vi.stubGlobal("localStorage", storage);
   vi.stubGlobal("fetch", server.fetch);
 
   const { default: HubApi } = await import("../../frontend/src/vendor/hub-api.js");
-  vi.spyOn(HubApi.prototype, "chooseAddress").mockImplementation(hub.chooseAddress);
-  for (const method of ["signBridgeLock", "signBridgeRelease"] as const) {
-    vi.spyOn(HubApi.prototype, method).mockImplementation(hub.sign(method));
+  // In place of the page, the Hub's own client sends the user to the Hub: the tab answers then.
+  if (tab) {
+    for (const method of ["debug", "log", "warn"] as const) {
+      vi.spyOn(console, method).mockImplementation(() => {});
+    }
+  } else {
+    vi.spyOn(HubApi.prototype, "chooseAddress").mockImplementation(hub.chooseAddress);
+    for (const method of ["signBridgeLock", "signBridgeRelease"] as const) {
+      vi.spyOn(HubApi.prototype, method).mockImplementation(hub.sign(method));
+    }
   }
 
   const context = await import("../../frontend/src/context.ts");
@@ -370,10 +519,13 @@ export async function openPage({
   for (const record of records) store.add(record);
   tracker.init(store);
   const shown: string[] = [];
+  /** The amounts that the page put back in their fields. */
+  const refilled: [string, string][] = [];
   /** What the page read each time it was told of a change. */
   const told: { busy: string | null; problem: string | null }[] = [];
   actions.init(store, {
     show: (id) => void shown.push(id),
+    refill: (kind, amount) => void refilled.push([kind, amount]),
     changed: () =>
       void told.push({
         busy: actions.getBusy()?.during ?? null,
@@ -381,7 +533,11 @@ export async function openPage({
       }),
   });
   if (restore) await session.restore();
-  if (connect.includes("nimiq")) await session.connectNimiq();
+  if (connect.includes("nimiq")) {
+    // In place of the page, the Hub would take the page away.
+    if (tab) session.useNimiq({ address: SAVINGS, label: "Savings" });
+    else await session.connectNimiq();
+  }
   if (connect.includes("evm")) await session.connectEvm(choice);
   await settle();
   server.asked = [];
@@ -389,5 +545,19 @@ export async function openPage({
   hub.requests = [];
   provider.asked = [];
 
-  return { actions, session, tracker, store, storage, server, hub, provider, choice, shown, told };
+  return {
+    actions,
+    session,
+    tracker,
+    store,
+    storage,
+    server,
+    hub,
+    provider,
+    choice,
+    shown,
+    told,
+    refilled,
+    tab: inTab,
+  };
 }

@@ -1,4 +1,5 @@
-// The two wallets: the Nimiq Hub in a popup, and an EVM wallet in the browser.
+// The two wallets: the Nimiq Hub in a popup, or in place of the page where no popup opens, and an EVM
+// wallet in the browser.
 //
 // No key ever reaches this page. It asks, and the user approves in the wallet itself.
 
@@ -11,11 +12,14 @@ import type {
   PreparedLock,
   PreparedMint,
   PreparedRelease,
+  Session,
+  TransferRecord,
 } from "./types.ts";
 import HubApi from "./vendor/hub-api.js";
 import type {
   ChooseAddressRequest,
   ChooseAddressResult,
+  RequestBehavior,
   SignBridgeLockRequest,
   SignBridgeReleaseRequest,
   SignedTransaction,
@@ -54,7 +58,7 @@ declare global {
     "eip6963:announceProvider": CustomEvent<Announcement | undefined>;
   }
   interface Window {
-    ethereum?: Eip1193Provider;
+    ethereum?: Eip1193Provider & { isMetaMask?: unknown };
   }
 }
 
@@ -75,6 +79,8 @@ export type SendError = Error & { maybeSent?: boolean };
 export type WalletCode =
   | "hub-closed"
   | "hub-blocked"
+  /** Not of the Hub, but of actions.ts: it was to open in place of the page, which is still here. */
+  | "hub-unopened"
   | "evm-declined"
   | "evm-network"
   | "evm-account"
@@ -101,6 +107,14 @@ export class DeclinedError extends WalletError {
 }
 
 /**
+ * The page is on its way to the Hub, which opens in place of it. Nothing has failed: the answer
+ * comes to `Hub.returned`, once the page has loaded anew.
+ */
+export class LeavingError extends Error {
+  name = "LeavingError";
+}
+
+/**
  * The server prepared the release of another burn than the record is about, or of another amount.
  * Either may be wrong: what the chain says of the burn tells.
  */
@@ -123,6 +137,76 @@ interface Answers {
   chooseAddress: ChooseAddressResult;
   signBridgeLock: SignedTransaction;
   signBridgeRelease: SignedTransaction;
+}
+
+/** What the Hub gives for each request: the transactions with their hashes as the page writes them. */
+interface Given {
+  chooseAddress: NonNullable<Session["nimiq"]>;
+  signBridgeLock: Signed;
+  signBridgeRelease: Signed;
+}
+
+/** A transaction that the Hub signed, in hex. */
+export interface Signed {
+  hex: string;
+  hash: string;
+}
+
+/**
+ * What the page keeps of a request while the Hub is open in its place, to go on with once it is
+ * back: what the server prepared, and the accounts of the lock or the record of the burn.
+ */
+export interface Kept {
+  chooseAddress: null;
+  signBridgeLock: { prepared: PreparedLock; nimiq: string; evm: string };
+  signBridgeRelease: { prepared: PreparedRelease; record: TransferRecord };
+}
+
+/**
+ * What the Hub was asked when it opened in place of the page, and what it answered: or `error`.
+ * `memory` is what the page had said with `Hub.takeAlong` when it left, as JSON gives it back.
+ */
+export type Returned = {
+  [M in keyof Kept]: { method: M; kept: Kept[M]; memory: unknown } & (
+    | { given: Given[M]; error?: undefined }
+    | { given?: undefined; error: Error }
+  );
+}[keyof Kept];
+
+/** What the Hub's client calls each request when it sends it away with the user. */
+const COMMANDS = {
+  chooseAddress: "choose-address",
+  signBridgeLock: "sign-bridge-lock",
+  signBridgeRelease: "sign-bridge-release",
+} as const;
+
+/** Where the Hub's client keeps its requests, and the id of the answer in the page's address. */
+const REQUESTS_KEY = "rpcRequests";
+const ANSWER_PARAM = "rpcId";
+
+/**
+ * Where the page was when it loaded, before anything is drawn: the Hub's answer is in that address,
+ * or in the state of that entry of the history if the user went back from the Hub. By the time the
+ * Hub's client is asked for it, the user may have followed a link of the header, and be elsewhere.
+ */
+const arrival = {
+  href: globalThis.window?.location?.href,
+  state: globalThis.window?.history?.state as unknown,
+};
+
+const UNREADABLE = "The answer of the Nimiq Hub cannot be read.";
+
+const isPhone = (agent: string) => /Android|iPhone|iPad|iPod|Mobile/i.test(agent);
+
+/**
+ * Whether the Hub has to open in place of the page, as no popup can: in the browser of MetaMask's
+ * app. That names itself in its user agent; on a phone, a wallet that says it is MetaMask is that
+ * app, as the browsers of phones have no extensions.
+ */
+export function hubOpensInPlace(): boolean {
+  const agent = globalThis.navigator?.userAgent ?? "";
+  if (/MetaMaskMobile/i.test(agent)) return true;
+  return isPhone(agent) && globalThis.window?.ethereum?.isMetaMask === true;
 }
 
 /** The bridge, as the page knows it from its configuration: what a signature may be for. */
@@ -194,24 +278,71 @@ export function requireMint(call: PreparedMint, account: string, bridge: HubBrid
 const isLuna = (given: unknown, luna: bigint) =>
   Number.isSafeInteger(given) && BigInt(given as number) === luna;
 
+/**
+ * The Nimiq Hub. In a popup, each request resolves to what the Hub answers. In place of the page it
+ * rejects with a `LeavingError` once the page is on its way there, so that nothing is held meanwhile:
+ * the answer comes to `returned` once the Hub sends the user back.
+ */
 export class Hub {
   #api: HubApi;
   #bridge: HubBridge;
+  #inPlace: boolean;
+  #left = false;
+  #memory: () => unknown = () => null;
 
-  constructor(url: string, bridge: HubBridge) {
+  /** @param inPlace  open it in place of the page, which then leaves: see `hubOpensInPlace` */
+  constructor(url: string, bridge: HubBridge, inPlace = false) {
     this.#api = new HubApi(url);
     this.#bridge = bridge;
+    this.#inPlace = inPlace;
+  }
+
+  /**
+   * Whether the page has left for the Hub, or was about to. If the browser shows it again as it was,
+   * from its cache, nothing will answer it: it has to load anew, to hear from `returned`.
+   */
+  get left() {
+    return this.#left;
+  }
+
+  /**
+   * The page has not left for the Hub, long after it was sent there, and waits no longer. So it is
+   * not sent there any more, when it may be in the middle of something else: the browser stops
+   * going, and with that whatever else the page is loading just then, which it asks for again. Nor
+   * is it a page that left, to the browser's cache; and loaded anew, it does not hear that the user
+   * went back from a Hub that never opened.
+   *
+   * The request itself stays known. If the browser goes all the same, what the user signs there is
+   * gone on with, as nothing else would tell them that it was not.
+   */
+  stay() {
+    if (!this.#left) return;
+    this.#left = false;
+    window.stop();
+    const { history } = window;
+    const state = history.state as { rpcBackRejectionId?: unknown } | null;
+    if (state?.rpcBackRejectionId == null) return;
+    history.replaceState({ ...state, rpcBackRejectionId: null }, "");
+  }
+
+  /**
+   * Say what the page knows only in memory, and must not lose. In place of the page the Hub takes
+   * that page away, whatever it is asked: so this is read as the page leaves and kept with the
+   * request, and `returned` hands it over again. It has to be JSON.
+   */
+  takeAlong(memory: () => unknown) {
+    this.#memory = memory;
   }
 
   /** Let the user pick an address of theirs that can also sign for the bridge. */
-  async chooseAddress() {
-    const { address, label } = await this.#ask("chooseAddress", {
+  chooseAddress(): Promise<Given["chooseAddress"]> {
+    const request = {
       appName: APP_NAME,
       // Neither can sign for the bridge.
       disableContracts: true,
       disableLedgerAccounts: true,
-    });
-    return { address, label };
+    };
+    return this.#ask("chooseAddress", request, () => null);
   }
 
   /**
@@ -222,7 +353,8 @@ export class Hub {
    *   click, before that answer can be there.
    */
   signLock(prepared: Promise<PreparedLock>, asked: Asked) {
-    return this.#sign("signBridgeLock", prepared, (lock) => {
+    const keep = (lock: PreparedLock) => ({ prepared: lock, nimiq: asked.nimiq, evm: asked.evm });
+    return this.#sign("signBridgeLock", prepared, keep, (lock) => {
       const refuse = (what: string): never => {
         throw new Error(`The server prepared a lock ${what}. Nothing was locked.`);
       };
@@ -257,9 +389,12 @@ export class Hub {
   /**
    * As `signLock`. The burn's record is what is signed, so that is compared, and not what else the
    * server says of it. Rejects with `OtherBurnError` if it is about another burn or amount.
+   *
+   * @param record  the transfer that the burn is of, as the page knew it: kept for `returned`
    */
-  signRelease(prepared: Promise<PreparedRelease>, asked: AskedRelease) {
-    return this.#sign("signBridgeRelease", prepared, (release) => {
+  signRelease(prepared: Promise<PreparedRelease>, asked: AskedRelease, record: TransferRecord) {
+    const keep = (release: PreparedRelease) => ({ prepared: release, record });
+    return this.#sign("signBridgeRelease", prepared, keep, (release) => {
       const refusal = (what: string) =>
         `The server prepared a release ${what}. Nothing was released.`;
       const burn = readBurnRecord(release.burn_record);
@@ -294,38 +429,171 @@ export class Hub {
     });
   }
 
-  async #sign<M extends "signBridgeLock" | "signBridgeRelease", P>(
+  #sign<M extends "signBridgeLock" | "signBridgeRelease", P>(
     method: M,
     prepared: Promise<P>,
+    keep: (prepared: P) => Kept[M],
     toRequest: (prepared: P) => Requests[M],
-  ): Promise<{ hex: string; hash: string }> {
+  ): Promise<Signed> {
     const request = prepared.then(toRequest);
     // The Hub client looks at it only once its popup has loaded.
     request.catch(() => {});
-    const signed = await this.#ask(method, request);
-    return { hex: signed.serializedTx, hash: signed.hash.toLowerCase() };
+    return this.#ask(method, request, () => prepared.then(keep));
   }
 
+  /** @param keep  what the page needs once the Hub is back, if it opens in place of the page */
   async #ask<M extends keyof Requests>(
     method: M,
     request: Requests[M] | Promise<Requests[M]>,
-  ): Promise<Answers[M]> {
+    keep: () => Kept[M] | Promise<Kept[M]>,
+  ): Promise<Given[M]> {
+    // Each method takes the request of its own name, which `Requests` and `Answers` say.
+    const ask = this.#api[method] as (
+      request: Requests[M] | Promise<Requests[M]>,
+      behavior?: RequestBehavior,
+    ) => Promise<Answers[M]>;
     try {
-      // Each method takes the request of its own name, which `Requests` and `Answers` say.
-      return await (
-        this.#api[method] as (request: Requests[M] | Promise<Requests[M]>) => Promise<Answers[M]>
-      )(request);
+      if (!this.#inPlace) return givenOf(method, await ask.call(this.#api, request));
+      // Whatever is refused, is refused here, before the page leaves.
+      const ready = await request;
+      const state = await keep();
+      const local = { kept: state, memory: this.#memory() };
+      const behavior = new HubApi.RedirectRequestBehavior(undefined, local);
+      this.#left = true;
+      await ask.call(this.#api, ready, behavior);
     } catch (error) {
+      this.#left = false;
       throw hubError(error);
     }
+    throw new LeavingError("The Nimiq Hub opens in place of the page.");
   }
+
+  /**
+   * What the Hub answered, if it was open in place of the page and has sent the user back to it, or
+   * if the user went back from it. Ask once, as the page starts. The answer is then forgotten: loaded
+   * anew, the page does not get it again. Only the request that the user went back from is not: they
+   * may go forward to the Hub again and sign there, and that answer comes here like any other.
+   *
+   * It does not reject. An answer that cannot be read is one that says so, as long as the request
+   * that it is to is known: what the page kept with that is not lost for it.
+   */
+  async returned(): Promise<Returned | null> {
+    if (!this.#inPlace) return null;
+    const back: { returned: Returned | null } = { returned: null };
+    for (const method of Object.keys(COMMANDS) as (keyof Kept)[]) {
+      const tell = (answer: () => { given: unknown } | { error: Error }, state: unknown) => {
+        // Without what it kept, the page cannot go on: as with a request of an older page.
+        const { kept, memory = null } = (state ?? {}) as { kept?: unknown; memory?: unknown };
+        if (kept === undefined) return;
+        let said: { given: unknown } | { error: Error };
+        try {
+          said = answer();
+        } catch (error) {
+          said = { error: hubError(error) };
+        }
+        // It is what `#ask` kept for this method.
+        back.returned = { method, kept, memory, ...said } as Returned;
+      };
+      this.#api.on(
+        COMMANDS[method],
+        (given, state) =>
+          tell(() => ({ given: givenOf(method, given as Answers[typeof method]) }), state),
+        (error, state) => tell(() => ({ error: hubError(error) }), state),
+      );
+    }
+    // The client looks where the page is, which may be elsewhere than where it loaded. For this
+    // moment it is there again: nothing is awaited in the client, and no link is followed meanwhile.
+    const { location, history } = window;
+    const now = { href: location.href, state: history.state as unknown };
+    if (arrival.href !== undefined) history.replaceState(arrival.state, "", arrival.href);
+    const asked = askedFor();
+    // No answer of the Hub is there: whatever is told now is that the user went back from it.
+    const wentBack = answerId() === null;
+    try {
+      await this.#api.checkRedirectResponse();
+    } catch (error) {
+      // The client hands an answer over before it keeps it for the next load. If that is what failed,
+      // the page has the answer. If not, it was not read at all.
+      console.error(error);
+      back.returned ??= asked && ({ ...asked, error: new Error(UNREADABLE) } as Returned);
+    }
+    forgetAnswer(back.returned !== null && !wentBack);
+    if (now.href !== arrival.href) history.replaceState(now.state, "", now.href);
+    return back.returned;
+  }
+}
+
+/**
+ * The request that an answer in the page's address is to, with what the page kept for it, as the
+ * Hub's client keeps both: for an answer that the client fails to read. Null if there is no answer,
+ * or none to a request that this page knows.
+ */
+function askedFor(): Pick<Returned, "method" | "kept" | "memory"> | null {
+  try {
+    const gone = (window.history.state as { rpcBackRejectionId?: unknown } | null)
+      ?.rpcBackRejectionId;
+    const id = answerId() ?? gone;
+    const requests: unknown = JSON.parse(window.sessionStorage.getItem(REQUESTS_KEY) ?? "{}");
+    const [command, state] = (requests as Record<string, [string, unknown]>)[String(id)] ?? [];
+    const method = (Object.keys(COMMANDS) as (keyof Kept)[]).find(
+      (one) => COMMANDS[one] === command,
+    );
+    const { kept, memory = null } = (state ?? {}) as { kept?: unknown; memory?: unknown };
+    if (!method || kept === undefined) return null;
+    return { method, kept, memory } as Pick<Returned, "method" | "kept" | "memory">;
+  } catch {
+    return null;
+  }
+}
+
+/** The id of the Hub's answer in the page's address: as the Hub sent it, or as its client keeps it. */
+function answerId(): string | null {
+  const url = new URL(window.location.href);
+  return new URLSearchParams(url.hash.slice(1)).get("id") ?? url.searchParams.get(ANSWER_PARAM);
+}
+
+/** What the page goes on with of what the Hub answered. Throws if that is something else. */
+function givenOf<M extends keyof Requests>(method: M, answer: Answers[M]): Given[M] {
+  if (method === "chooseAddress") {
+    const { address, label } = (answer ?? {}) as Partial<ChooseAddressResult>;
+    if (typeof address !== "string") throw new Error(UNREADABLE);
+    return { address, label } as Given[M];
+  }
+  const { serializedTx: hex, hash } = (answer ?? {}) as Partial<SignedTransaction>;
+  if (typeof hex !== "string" || typeof hash !== "string") throw new Error(UNREADABLE);
+  return { hex, hash: hash.toLowerCase() } as Given[M];
+}
+
+/**
+ * The Hub's client keeps the answer, and the id of it in the page's address, to hand it over again
+ * when the page loads anew: but what it was for has happened by then. So has every request that it
+ * keeps, once one is answered: the page asks for one at a time.
+ *
+ * @param answered  whether an answer of the Hub was handed over, which may have come without an id.
+ *   Not if the user only went back from the Hub: its client keeps that request to hear the answer
+ *   if they go forward again, and tells only once that they went back.
+ */
+function forgetAnswer(answered: boolean) {
+  const { sessionStorage: storage, location, history } = window;
+  const url = new URL(location.href);
+  const id = url.searchParams.get(ANSWER_PARAM);
+  try {
+    if (answered || id !== null) storage.removeItem(REQUESTS_KEY);
+    if (id !== null) storage.removeItem(`response-${id}`);
+  } catch {
+    // What it kept is only used for a new answer, which then comes with its own id.
+  }
+  if (id === null) return;
+  url.searchParams.delete(ANSWER_PARAM);
+  history.replaceState(history.state, "", url.href);
 }
 
 /** What the Hub failed with, as an error the page can tell apart. One it does not know stays as it is. */
 export function hubError(error: unknown): Error {
   const message = (error as Failure | undefined)?.message ?? String(error);
-  if (/cancel|connection was closed|popup.*closed/i.test(message)) {
-    return new DeclinedError("You closed the Nimiq Hub before signing.", "hub-closed");
+  // Gone back from it, when it was open in place of the page.
+  if (/cancel|connection was closed|popup.*closed|request aborted/i.test(message)) {
+    return new DeclinedError("You canceled the Nimiq Hub before signing.", "hub-closed");
   }
   if (/failed to open popup/i.test(message)) {
     return new WalletError(

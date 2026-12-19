@@ -27,6 +27,7 @@ import {
   EVM_HASH,
   FakeLocks,
   fakeStorage,
+  FakeTab,
   openPage,
   SESSION_KEY,
   settle,
@@ -36,6 +37,7 @@ import {
 import {
   burn,
   CONFIG,
+  crossingBurn,
   crossingLock,
   doneLock,
   input,
@@ -121,6 +123,8 @@ function stage({
     status: more.status === undefined ? WORKS : more.status,
     busy: null as Input["busy"],
     problem: null as Problem | null,
+    /** Whether the problem is of what the Hub sent the user back with. */
+    fromHub: false,
     unkept: null as Problem | null,
     wallets: more.wallets ?? [wallet("io.metamask", "MetaMask")],
     remembered: null as string | null,
@@ -189,6 +193,7 @@ function stage({
       getBusy: () => world.busy,
       getProblem: () => world.problem ?? world.unkept,
       getUnkept: () => world.unkept,
+      isFromHub: () => world.problem !== null && world.fromHub,
       clearProblem: () => void (world.problem = null),
       lock: asks("lock"),
       burn: asks("burn"),
@@ -222,7 +227,7 @@ function stage({
     world.problem = problem && { ...FAILED, ...problem };
     tell.actions();
   };
-  return { state, world, calls, tell, store, storage, answer, parts, phone };
+  return { state, world, calls, tell, store, storage, answer, parts, phone, on };
 }
 
 const FAILED: Problem = { during: "lock", code: null, message: "Odd.", maybeSent: false };
@@ -331,6 +336,45 @@ test("the amount stays if the wallet declined", () => {
   answer({ code: "hub-closed", message: "Closed." });
   assert.equal(view(state).state, "new");
   assert.equal(view(state).nimiq.number.text, "12,500");
+  assert.equal(view(state).nimiq.strong, "Nothing was locked.");
+});
+
+test("the amount of a lock is put back once the Hub has been asked in place of the page", () => {
+  const { state, world, tell, on } = stage();
+  state.switchDirection();
+  assert.equal(view(state).lean, "evm");
+  // The page has loaded anew, and goes on with what the Hub signed: it is busy with the lock.
+  world.busy = { during: "lock" };
+  on.page.refill("lock", "12,500.5");
+  tell.actions();
+  assert.equal(view(state).lean, "nimiq");
+  assert.deepEqual(numbers(state), ["12,500.5", "12,500.5"]);
+  // The user canceled in the Hub: the amount stays, to lock again.
+  world.busy = null;
+  tell.actions();
+  assert.deepEqual(numbers(state), ["12,500.5", "12,500.5"]);
+});
+
+test("a lock that the Hub was asked about in place of the page has the page, whatever else is open", () => {
+  // As the page loads anew, it takes up the burn that is still crossing.
+  const { state, world, tell, on, store } = stage({ records: [crossingBurn()] });
+  assert.equal(view(state).state, "crossing");
+  world.busy = { during: "lock" };
+  on.page.refill("lock", "1");
+  tell.actions();
+  assert.equal(view(state).state, "waiting");
+  assert.equal(view(state).lean, "nimiq");
+  // The user canceled in the Hub: that is told at the form, with the amount to lock again.
+  world.busy = null;
+  world.problem = { ...FAILED, code: "hub-closed", message: "Closed." };
+  tell.actions();
+  assert.equal(view(state).state, "new");
+  assert.deepEqual(numbers(state), ["1", "1"]);
+  assert.equal(view(state).nimiq.strong, "Nothing was locked.");
+  // The burn goes on meanwhile, and does not take the page back.
+  store.patch("the-burn", { seen: true });
+  tell.session();
+  assert.equal(view(state).state, "new");
   assert.equal(view(state).nimiq.strong, "Nothing was locked.");
 });
 
@@ -1389,6 +1433,62 @@ test("wallets do not end up in reactive state", () => {
   drawing.effect.stop();
 });
 
+test("what the Hub sent the user back with stays when a side gets its first account", () => {
+  // The Hub has sent the user back, and the EVM wallet of the last visit has not answered yet.
+  const { state, world, tell, answer } = stage({ session: NO_EVM });
+  world.fromHub = true;
+  answer({ code: "hub-closed", message: "Closed." });
+  world.session = { ...input().session };
+  tell.session();
+  assert.equal(world.problem?.code, "hub-closed");
+  assert.equal(view(state).nimiq.strong, "Nothing was locked.");
+
+  // It is about another account once that one is replaced, is gone, or comes back.
+  const changes: Partial<Session>[] = [
+    { evm: STRANGER_EVM },
+    { evm: null },
+    { evm: METAMASK },
+    { nimiq: { address: STRANGER, label: "Other" } },
+  ];
+  for (const change of changes) {
+    answer({ code: "hub-closed", message: "Closed." });
+    world.session = { ...world.session, ...change };
+    tell.session();
+    assert.equal(world.problem, null, JSON.stringify(change));
+  }
+
+  // What the user asked for meanwhile went wrong for want of that account, or is over with it.
+  const late = stage({ session: NO_EVM });
+  late.answer({ during: "connect-evm", code: "evm-declined", message: "No." });
+  late.world.session = { ...input().session };
+  late.tell.session();
+  assert.equal(late.world.problem, null);
+});
+
+test("what went wrong stays if a side's first account brings its open transfer to the page", () => {
+  // A lock was signed in the Hub in place of the page, and another one was found meanwhile. Back
+  // from it, the EVM wallet of the last visit has not answered yet: nothing is open for nobody.
+  for (const open of [lock(), burn()]) {
+    const { state, world, tell, on, calls } = stage({ session: NOBODY, records: [open] });
+    world.fromHub = true;
+    on.page.refill(open.kind, "1");
+    assert.equal(view(state).state, "new");
+    world.problem = { ...FAILED, during: open.kind, message: "Another one is open." };
+    tell.actions();
+    world.session = { ...input().session };
+    tell.session();
+    // It is told at that transfer, as if the wallet had been there in time.
+    assert.notEqual(view(state).state, "new", open.kind);
+    assert.deepEqual(selected(calls), [open.id, null, open.id]);
+    assert.equal(world.problem?.message, "Another one is open.", open.kind);
+    assert.match(said(state), /Another one is open\./, open.kind);
+
+    // Whoever goes on to something else leaves it behind, as ever.
+    state.startNew(open.kind === "lock" ? "burn" : "lock");
+    assert.equal(world.problem, null, open.kind);
+  }
+});
+
 // ── With the page's own modules ────────────────────────────────────────
 
 type Page = Awaited<ReturnType<typeof openPage>>;
@@ -1465,6 +1565,86 @@ test("a release opens the Hub within the press", async () => {
     assert.equal(page.store.get("the-burn")!.redeem!.hash, SIGNED.hash);
     closePage();
   }
+});
+
+test("a lock that was canceled in the Hub is told at its form, also to a wallet that comes back late", async () => {
+  // In MetaMask's app, where the Hub opens in place of the page. A burn is still crossing.
+  const page = await openPage({ tab: new FakeTab(), records: [crossingBurn()] });
+  void page.actions.lock("1", []);
+  await settle();
+  page.tab.answer({ error: "CANCELED" });
+
+  // The page loads anew, and its EVM wallet takes longer than the first drawing waits.
+  const back = await openPage({ tab: page.tab, beside: page, restore: false, connect: [] });
+  const kept = { nimiq: { address: SAVINGS, label: "Savings" }, walletId: "injected" };
+  back.storage.setItem(SESSION_KEY, JSON.stringify(kept));
+  const state = stateOn(back);
+  assert.equal(view(state).state, "crossing");
+  let answer = () => {};
+  back.provider.user.eth_accounts = () => new Promise<void>((resolve) => void (answer = resolve));
+  const restored = back.session.restore();
+  await back.actions.resume();
+  assert.equal(back.session.getSession().evm, null);
+  assert.equal(view(state).state, "new");
+  assert.equal(view(state).nimiq.number.text, "1");
+  assert.equal(back.actions.getProblem()?.code, "hub-closed");
+
+  answer();
+  await restored;
+  await settle();
+  assert.equal(back.session.getSession().evm, METAMASK);
+  assert.equal(view(state).state, "new");
+  assert.deepEqual(numbers(state), ["1", "1"]);
+  assert.equal(view(state).nimiq.strong, "Nothing was locked.");
+  assert.equal(back.actions.getProblem()?.code, "hub-closed");
+});
+
+test("a release that was canceled in the Hub is told at its burn, whatever the page took up", async () => {
+  // In MetaMask's app. The page takes up the newest open transfer as it loads, which is the lock.
+  const newer = crossingLock({ id: "newer", created_at: NOW + 60 });
+  const page = await openPage({ tab: new FakeTab(), records: [readyBurn(), newer] });
+  void page.actions.redeem(page.store.get("the-burn")!);
+  await settle();
+  page.tab.answer({ error: "CANCELED" });
+
+  const back = await openPage({ tab: page.tab, beside: page });
+  const state = stateOn(back);
+  assert.equal(view(state).state, "crossing");
+  assert.doesNotMatch(said(state), /Nothing was released/);
+  await back.actions.resume();
+  assert.equal(view(state).state, "ready");
+  assert.match(said(state), /Nothing was released/);
+  find(state, "Release NIM");
+});
+
+test("what went wrong while the wallet of the last visit was awaited goes once it is there", async () => {
+  // A stranger's burn can be released with the Nimiq side alone, but not looked at.
+  const theirs = readyBurn({ foreign: true, evm: STRANGER_EVM, seen: true });
+  const page = await openPage({ connect: ["nimiq"], records: [theirs] });
+  page.server.answers["GET /api/burns/"] = [200, page.store.get("the-burn")!.state];
+  const state = stateOn(page);
+  pressOn(state, "Release NIM");
+  await settle();
+  assert.match(said(state), /Connect both wallets first/);
+  assert.equal(await page.session.reconnect("injected"), true);
+  await settle();
+  assert.ok(page.session.accounts());
+  assert.doesNotMatch(said(state), /Connect both wallets first/);
+  closePage();
+
+  // And a wallet that was declined is not said to be, once it is connected.
+  const other = await openPage({ connect: ["nimiq"] });
+  const next = stateOn(other);
+  other.provider.user.eth_requestAccounts = () => {
+    throw walletError(4001);
+  };
+  pressOn(next, "Connect MetaMask");
+  await settle();
+  assert.match(said(next), /You declined it/);
+  assert.equal(await other.session.reconnect("injected"), true);
+  await settle();
+  assert.ok(other.session.accounts());
+  assert.doesNotMatch(said(next), /You declined it/);
 });
 
 test("the session of the last visit is taken up after the state is there", async () => {
