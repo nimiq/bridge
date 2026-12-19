@@ -7,7 +7,7 @@ import * as api from "./api.ts";
 import { readBurnRecord } from "./burn.ts";
 import { getContext } from "./context.ts";
 import { exclusive } from "./exclusive.ts";
-import { parseNim } from "./format.ts";
+import { lunaToNim, parseNim } from "./format.ts";
 import { applyState, canDismiss, REDEEM, stampSteps } from "./progress.ts";
 import * as session from "./session.ts";
 import { accounts, getHub, getWallet } from "./session.ts";
@@ -23,11 +23,15 @@ import type {
 } from "./types.ts";
 import type { During, Input } from "./view.ts";
 import {
+  LeavingError,
   OtherBurnError,
   requireBurn,
   requireMint,
   WalletError,
   type AskedRelease,
+  type Kept,
+  type Returned,
+  type Signed,
   type WalletChoice,
 } from "./wallets.ts";
 
@@ -37,6 +41,11 @@ export interface Page {
   show(id: string): void;
   /** What `getBusy` or `getProblem` say is new. */
   changed(): void;
+  /**
+   * Put the amount of a transfer back in its field, as the user typed it: the page has loaded anew
+   * while the Hub was asked about it.
+   */
+  refill(kind: Kind, amount: string): void;
 }
 
 /** What is thrown here: by the server's API, by a wallet or the Hub, or by this module. */
@@ -57,10 +66,26 @@ interface Unkept {
   message: string;
 }
 
+/**
+ * What only the page knows, and no store: the Hub takes it along when it opens in place of the
+ * page, and hands it over again once it is back. See `resume`.
+ */
+interface Memory {
+  unkept: Unkept[];
+  /** The entries of `burnsSent`. */
+  burnsSent: [id: string, told: string][];
+}
+
 /** Every field a state of either kind may have. */
 type StateFields = Partial<Omit<LockState, "phase"> & Omit<BurnState, "phase">>;
 
 const CONNECT_BOTH = "Connect both wallets first.";
+
+/**
+ * How long the page may take to leave for the Hub, where that opens in place of it. A page that is
+ * still here then says so: the user has stopped it, or the browser has.
+ */
+const LEAVE_MS = 20_000;
 
 // Set by `init`, before anything is asked for.
 let store: Store = null!;
@@ -68,6 +93,8 @@ let page: Page = null!;
 /** What the user is being asked to approve right now; one thing at a time. */
 let busy: Input["busy"] = null;
 let problem: Input["problem"] = null;
+/** What the Hub sent the user back with, if that went wrong: see `isFromHub`. */
+let fromHub: Input["problem"] = null;
 /** What was sent and could not be stored, oldest first. */
 let unkept: Unkept[] = [];
 /** The burns of which that is so, by their records' ids, with what the user was told. */
@@ -95,6 +122,13 @@ export function getUnkept(): Input["problem"] {
   const message = unkept.map((one) => one.message).join(". ");
   return { during: first.what, code: "unkept", message, maybeSent: true };
 }
+
+/**
+ * Whether the newest problem is of what the Hub sent the user back with, in place of the page. That
+ * one is about the accounts of the last visit, which the page may still be waiting for: so it is not
+ * about another account when they come.
+ */
+export const isFromHub = () => problem !== null && problem === fromHub;
 
 /** Forget the newest problem, as when it is about another account. The page is not told: it knows. */
 export function clearProblem() {
@@ -181,15 +215,17 @@ function askAbout(id: string) {
  *
  * @param id  the record it is about, if there is one already
  * @param preparing  the server is asked first, and the wallet only once `askWallet` says so
+ * @param back  the Hub has sent the user back with it, and nobody has just asked for it
  *
  * Returns whether it ended without a failure to tell: false also if something else is being asked
- * for. That does not mean that anything was sent: see `wasSent`.
+ * for, or if the page leaves for the Hub. That does not mean that anything was sent: see `wasSent`.
  */
 async function withWallet(
   during: During,
   work: () => Promise<unknown>,
   id?: string,
   preparing = false,
+  back = false,
 ): Promise<boolean> {
   if (busy) return false;
   // Those that it is about, whichever are connected when it fails.
@@ -198,19 +234,44 @@ async function withWallet(
   clearProblem();
   const working = work();
   page.changed();
+  let done = false;
   try {
     // The failure of a dismissal meanwhile stays, as it is about something else.
     await working;
-    return true;
+    done = true;
   } catch (error) {
+    if (error instanceof LeavingError && busy) return waitToLeave(busy);
     const { transfers } = error as Failure;
     if (transfers?.length && who) quietly(() => tracker.adopt(transfers, who, true));
     setProblem(during, error, busy?.id);
-    return false;
-  } finally {
-    busy = null;
-    page.changed();
+    if (back) fromHub = problem;
   }
+  finish();
+  return done;
+}
+
+/** What was asked for is over. */
+function finish() {
+  busy = null;
+  page.changed();
+}
+
+/**
+ * The page is on its way to the Hub, which opens in place of it. Whatever right it held to make a
+ * transfer is given back by now, as no page holds one while it is away. It stays busy until it is
+ * gone, so that nothing else is asked for; but a page that does not go would wait for ever. Once it
+ * waits no longer, it does not go either: see `Hub.stay`.
+ */
+function waitToLeave(asked: NonNullable<Input["busy"]>): false {
+  setTimeout(() => {
+    // The same question still: nothing else can have been asked meanwhile.
+    if (busy !== asked) return;
+    getHub()!.stay();
+    const error = new WalletError("The Nimiq Hub did not open. Try again.", "hub-unopened");
+    setProblem(asked.during, error, asked.id);
+    finish();
+  }, LEAVE_MS);
+  return false;
 }
 
 // ── What the page can ask for ────────────────────────────────────────
@@ -264,6 +325,63 @@ export const connectEvm = (wallet: WalletChoice) =>
 
 /** Ask the EVM wallet to go to the bridge's network. */
 export const switchEvm = () => withWallet("switch-evm", session.switchEvm);
+
+/**
+ * Go on where the page left for the Hub, if it opened in place of the page and has sent the user
+ * back: as if its popup had answered. From now on the Hub also takes along what only the page
+ * knows, and that is back with its answer.
+ *
+ * Call it once, as the page starts and before the user can ask for anything: after `init`, and
+ * once `session.restore` has the accounts of the last visit, as far as the page waits for them.
+ * What goes wrong here is told for the accounts that are connected then.
+ */
+export async function resume() {
+  const hub = getHub()!;
+  hub.takeAlong((): Memory => ({ unkept, burnsSent: [...burnsSent] }));
+  const returned = await hub.returned();
+  if (!returned) return;
+  recall(returned.memory);
+  switch (returned.method) {
+    case "chooseAddress": {
+      const work = async () => session.useNimiq(givenBy(returned));
+      return withWallet("connect-nimiq", work, undefined, false, true);
+    }
+    case "signBridgeLock": {
+      // The Hub was asked for exactly that amount: see `Hub.signLock`.
+      page.refill("lock", lunaToNim(returned.kept.prepared.value_luna, "").trim());
+      const work = async () => resumeLock(returned.kept, givenBy(returned));
+      return withWallet("lock", work, undefined, false, true);
+    }
+    case "signBridgeRelease": {
+      const { record } = returned.kept;
+      const { kind } = REDEEM[record.kind];
+      // As the page loaded it may have taken up another transfer, and this one is told at its own.
+      page.show(record.id);
+      const work = async () => resumeRelease(returned.kept, givenBy(returned));
+      return withWallet(kind, work, record.id, false, true);
+    }
+  }
+}
+
+/**
+ * Have again what the page that left for the Hub knew, and no store. Its popup would have left that
+ * where it was: what was sent and could not be stored is still told, until something else is sent,
+ * and such a burn is still not dismissed. Each of the three ways on tells the page.
+ */
+function recall(memory: unknown) {
+  const { unkept: told, burnsSent: burns } = (memory ?? {}) as Partial<Memory>;
+  const isTold = (one: Partial<Unkept> | null) =>
+    typeof one?.message === "string" && typeof one.hash === "string" && Boolean(one.transfer);
+  // Another tab may have seen its transfer end meanwhile.
+  if (Array.isArray(told)) unkept = told.filter((one) => isTold(one) && !transferHasEnded(one));
+  for (const [id, message] of Array.isArray(burns) ? burns : []) burnsSent.set(id, message);
+}
+
+/** What the Hub gave, or why it gave nothing: thrown, as from its popup. */
+function givenBy<R extends Returned>({ given, error }: R): NonNullable<R["given"]> {
+  if (error) throw error;
+  return given!;
+}
 
 // ── Starting ─────────────────────────────────────────────────────────
 
@@ -503,24 +621,51 @@ async function makeLock(amount: string, ignore: string[]) {
     });
     // Called at once, for the popup; the Hub waits for `prepared` by itself.
     const signed = await getHub()!.signLock(prepared, { ...who, luna: parseNim(amount) });
-    const { nonce, value_luna: luna, expires_at_block: expires } = await prepared;
-    // One may have been found on chain while the user was signing. This one is not sent then.
-    requireNoneOpen("lock", who);
-    record = store.add({
-      id: newId(),
-      kind: "lock",
-      ...who,
-      hash: signed.hash,
-      nonce,
-      amount_luna: luna,
-      signed: signed.hex,
-      expires_at_block: expires,
-      sent: false,
-      times: { lock_sign: now() },
-    });
+    record = addLock(who, await prepared, signed);
   } finally {
     turn.release();
   }
+  await sendFirstLock(record);
+}
+
+/** The same, once the Hub is back in place of the page, with the lock that the user signed there. */
+async function resumeLock({ prepared, nimiq, evm }: Kept["signBridgeLock"], signed: Signed) {
+  const who = { nimiq, evm };
+  // The page left while it held the right, which it has to take again.
+  const turn = exclusive("lock", evm);
+  let record: TransferRecord;
+  try {
+    await turn.held;
+    record = addLock(who, prepared, signed);
+  } finally {
+    turn.release();
+  }
+  await sendFirstLock(record);
+}
+
+/** Remember a lock that the Hub signed. Call it while holding the right to make it. */
+function addLock(
+  who: { nimiq: string; evm: string },
+  { nonce, value_luna: luna, expires_at_block: expires }: PreparedLock,
+  signed: Signed,
+): TransferRecord {
+  // One may have been found on chain while the user was signing. This one is not sent then.
+  requireNoneOpen("lock", who);
+  return store.add({
+    id: newId(),
+    kind: "lock",
+    ...who,
+    hash: signed.hash,
+    nonce,
+    amount_luna: luna,
+    signed: signed.hex,
+    expires_at_block: expires,
+    sent: false,
+    times: { lock_sign: now() },
+  });
+}
+
+async function sendFirstLock(record: TransferRecord) {
   askAbout(record.id);
   page.show(record.id);
   await sendLock(record, true);
@@ -781,7 +926,9 @@ async function signRelease(record: TransferRecord, checked: Promise<void>) {
   );
   try {
     const asked = { nimiq: record.nimiq!, ...shownOf(record) };
-    const signed = await getHub()!.signRelease(prepared, asked);
+    // Those that `checked` is about, for a stranger's burn: this runs as soon as it was asked for.
+    const own = record.foreign ? accounts() : null;
+    const signed = await getHub()!.signRelease(prepared, asked, record, own);
     const burn = readBurnRecord((await prepared).burn_record);
     return { ...signed, nonce: Number(burn!.nonce) };
   } catch (error) {
@@ -821,11 +968,50 @@ async function mint(record: TransferRecord, checked: Promise<void>) {
   keepRedeem(record, { what: "mint", hash, certain: true }, takeBack());
 }
 
-async function release(record: TransferRecord, checked: Promise<void>) {
+const release = (record: TransferRecord, checked: Promise<void>) =>
+  sendRelease(record, () => signRelease(record, checked));
+
+/**
+ * The same, once the Hub is back in place of the page, with the release that the user signed there.
+ * What was checked before is not checked again, as after the popup; but the page left while it held
+ * the right to redeem a stranger's transfer, which it has to take again.
+ *
+ * And beside the popup, the page went on looking for transfers of the user's own, which
+ * `requireStillFree` then knows of. Here nobody did, and what the page asks as it loads is not
+ * answered yet: so the server is asked once more whether they have one with the number of a
+ * stranger's burn, for the accounts that it was asked for with.
+ */
+async function resumeRelease({ prepared, record, own }: Kept["signBridgeRelease"], signed: Signed) {
+  const turn = record.foreign ? exclusive(record.kind, destinationOf(record)!) : null;
+  try {
+    await sendRelease(record, async () => {
+      await turn?.held;
+      if (record.foreign) {
+        if (!own) throw new Error(CONNECT_BOTH);
+        requireRedeemable(record);
+        await requireNoClash(record, own);
+      }
+      // The Hub was asked only for the release of a burn: see `Hub.signRelease`.
+      return { ...signed, nonce: Number(readBurnRecord(prepared.burn_record)!.nonce) };
+    });
+  } finally {
+    turn?.release();
+  }
+}
+
+/**
+ * Send a release, and keep what came of it.
+ *
+ * @param signing  resolves to the signed release, with the number of the burn that it is of
+ */
+async function sendRelease(
+  record: TransferRecord,
+  signing: () => Promise<Signed & { nonce: number }>,
+) {
   // The burn that is released, whatever the store has by now.
   let burn = record;
   try {
-    const { nonce, ...signed } = await signRelease(record, checked);
+    const { nonce, ...signed } = await signing();
     burn = { ...record, nonce };
     const takeBack = noteAttempt(burn);
     let certain = true;
@@ -846,8 +1032,8 @@ async function release(record: TransferRecord, checked: Promise<void>) {
     if (certain) wasSent();
   } catch (error) {
     // The page is about another burn by now, mostly as this one got released after all. Beside that
-    // one it would be wrong that nothing was released.
-    if (!hasMovedOn(burn)) throw error;
+    // one it would be wrong that nothing was released. But a page that leaves for the Hub says so.
+    if (error instanceof LeavingError || !hasMovedOn(burn)) throw error;
   }
   void tracker.follow(inStore(burn)!.id);
 }

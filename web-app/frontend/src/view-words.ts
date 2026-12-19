@@ -205,7 +205,7 @@ export const waitingFor = (chain: Chain, { wallet }: Names) =>
 /** Below it. `what` is the lock, burn, mint or release. */
 export const approveIn = (chain: Chain, what: string, { wallet }: Names) =>
   chain === "nimiq"
-    ? `Approve the ${what} in the Hub’s window. Close that window to cancel.`
+    ? `Approve the ${what} in the Hub.`
     : `Approve the ${what} in ${wallet}. Decline it there to cancel.`;
 
 /** How to get to another account there: the page cannot ask for one. */
@@ -292,7 +292,7 @@ export function answerWords(
       return {
         error: null,
         strong: undone,
-        text: `You closed the Nimiq Hub before ${before}.`,
+        text: `You canceled the Nimiq Hub before ${before}.`,
       };
     }
     case "hub-blocked": {
@@ -303,6 +303,12 @@ export function answerWords(
         text: sentences(`Allow pop-ups for this page, then ${again}.`, undone),
       };
     }
+    case "hub-unopened":
+      return {
+        error: "The Nimiq Hub did not open",
+        strong: null,
+        text: sentences("Try again.", undone),
+      };
     case "evm-declined":
       return { error: null, strong: undone, text: `You declined it in ${wallet}.` };
     case "evm-network":

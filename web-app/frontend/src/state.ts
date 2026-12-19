@@ -66,6 +66,7 @@ export interface Parts {
     | "getBusy"
     | "getProblem"
     | "getUnkept"
+    | "isFromHub"
     | "clearProblem"
     | "lock"
     | "burn"
@@ -149,6 +150,12 @@ interface Drawn {
 
 /** The connected accounts, to compare: the server may spell one differently than its wallet. */
 const accountsOf = ({ nimiq, evm }: Session) => `${nimiq?.address} ${evm}`.toLowerCase();
+
+const SIDES: readonly Chain[] = ["nimiq", "evm"];
+
+/** The same for one side, or null if that is not connected. */
+const accountOf = ({ nimiq, evm }: Session, side: Chain) =>
+  (side === "nimiq" ? nimiq?.address : evm)?.toLowerCase() ?? null;
 
 /** What strangers sent to these accounts. The list may still be that of the last ones. */
 const sentTo = ({ nimiq, evm }: Session, foreign: Transfer[]) =>
@@ -360,8 +367,11 @@ export function createState(parts: Parts): State {
    *
    * If nothing is selected, the view shows the open transfer of its direction. That one is selected
    * here, so that it stays once it is completed, or if its account is not connected any more.
+   *
+   * @param leave  whether what went wrong is left behind if another transfer takes the page. Not if
+   *   the user did nothing for that: then it is told there
    */
-  function settle() {
+  function settle(leave = true) {
     const record = recordOf(selectedId.value) ?? recordOf(openHere());
     const id = record?.id ?? null;
     selectedId.value = id;
@@ -374,7 +384,7 @@ export function createState(parts: Parts): State {
     }
     completed = done;
     if (id !== shown) {
-      leaveProblem();
+      if (leave) leaveProblem();
       shown = id;
       tracker.select(id);
     }
@@ -413,15 +423,27 @@ export function createState(parts: Parts): State {
     settle();
   });
 
+  /** The sides that have had an account since the page loaded. */
+  const met = new Set(SIDES.filter((side) => accountOf(who.value, side)));
+
   session.onSession(() => {
-    const before = accountsOf(who.value);
+    const before = who.value;
     who.value = currentSession();
     balances.value = currentBalances();
     faucet?.consider(who.value.nimiq?.address, balances.value.nim_luna);
     welcomed.value = session.isWelcomed();
-    if (accountsOf(who.value) === before) return;
-    dropProblem();
-    settle();
+    const changed = SIDES.filter((side) => accountOf(before, side) !== accountOf(who.value, side));
+    // The first account of a side since the page loaded takes the place of no other one: it is the
+    // wallet of the last visit coming back, which may take its time. If the Hub has sent the user
+    // back meanwhile with something to tell, that is about those accounts, and stays: also if their
+    // open transfer takes the page now, as it had with a wallet that was there in time. Whatever
+    // else went wrong was for want of that account, or is over with it.
+    const replaced = changed.some((side) => met.has(side));
+    for (const side of SIDES) if (accountOf(who.value, side)) met.add(side);
+    if (!changed.length) return;
+    const stays = !replaced && actions.isFromHub();
+    if (!stays) dropProblem();
+    settle(!stays);
     void tracker.lookUp();
   });
 
@@ -449,6 +471,12 @@ export function createState(parts: Parts): State {
 
   actions.init(store, {
     show,
+    refill(kind, text) {
+      // As the page loaded it took up the newest open transfer, which is not what was asked about.
+      startNew(kind);
+      amount.value = text;
+      asked.value = plainAmount(text);
+    },
     changed() {
       busy.value = actions.getBusy();
       readProblem();
