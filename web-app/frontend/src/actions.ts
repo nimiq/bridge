@@ -28,6 +28,9 @@ import {
   requireMint,
   WalletError,
   type AskedRelease,
+  type Kept,
+  type Returned,
+  type Signed,
   type WalletChoice,
 } from "./wallets.ts";
 
@@ -264,6 +267,34 @@ export const connectEvm = (wallet: WalletChoice) =>
 
 /** Ask the EVM wallet to go to the bridge's network. */
 export const switchEvm = () => withWallet("switch-evm", session.switchEvm);
+
+/**
+ * Go on where the page left for the Hub, if it opened in place of the page and has sent the user
+ * back: as if its popup had answered. Call it once, as the page starts, after `init` and
+ * `session.restore`.
+ */
+export async function resume() {
+  const returned = await getHub()!.returned();
+  if (!returned) return;
+  switch (returned.method) {
+    case "chooseAddress":
+      return withWallet("connect-nimiq", async () => session.useNimiq(givenBy(returned)));
+    case "signBridgeLock":
+      return withWallet("lock", async () => resumeLock(returned.kept, givenBy(returned)));
+    case "signBridgeRelease": {
+      const { record } = returned.kept;
+      const { kind } = REDEEM[record.kind];
+      const work = async () => resumeRelease(returned.kept, givenBy(returned));
+      return withWallet(kind, work, record.id);
+    }
+  }
+}
+
+/** What the Hub gave, or why it gave nothing: thrown, as from its popup. */
+function givenBy<R extends Returned>({ given, error }: R): NonNullable<R["given"]> {
+  if (error) throw error;
+  return given!;
+}
 
 // ── Starting ─────────────────────────────────────────────────────────
 
@@ -503,24 +534,51 @@ async function makeLock(amount: string, ignore: string[]) {
     });
     // Called at once, for the popup; the Hub waits for `prepared` by itself.
     const signed = await getHub()!.signLock(prepared, { ...who, luna: parseNim(amount) });
-    const { nonce, value_luna: luna, expires_at_block: expires } = await prepared;
-    // One may have been found on chain while the user was signing. This one is not sent then.
-    requireNoneOpen("lock", who);
-    record = store.add({
-      id: newId(),
-      kind: "lock",
-      ...who,
-      hash: signed.hash,
-      nonce,
-      amount_luna: luna,
-      signed: signed.hex,
-      expires_at_block: expires,
-      sent: false,
-      times: { lock_sign: now() },
-    });
+    record = addLock(who, await prepared, signed);
   } finally {
     turn.release();
   }
+  await sendFirstLock(record);
+}
+
+/** The same, once the Hub is back in place of the page, with the lock that the user signed there. */
+async function resumeLock({ prepared, nimiq, evm }: Kept["signBridgeLock"], signed: Signed) {
+  const who = { nimiq, evm };
+  // The page left while it held the right, which it has to take again.
+  const turn = exclusive("lock", evm);
+  let record: TransferRecord;
+  try {
+    await turn.held;
+    record = addLock(who, prepared, signed);
+  } finally {
+    turn.release();
+  }
+  await sendFirstLock(record);
+}
+
+/** Remember a lock that the Hub signed. Call it while holding the right to make it. */
+function addLock(
+  who: { nimiq: string; evm: string },
+  { nonce, value_luna: luna, expires_at_block: expires }: PreparedLock,
+  signed: Signed,
+): TransferRecord {
+  // One may have been found on chain while the user was signing. This one is not sent then.
+  requireNoneOpen("lock", who);
+  return store.add({
+    id: newId(),
+    kind: "lock",
+    ...who,
+    hash: signed.hash,
+    nonce,
+    amount_luna: luna,
+    signed: signed.hex,
+    expires_at_block: expires,
+    sent: false,
+    times: { lock_sign: now() },
+  });
+}
+
+async function sendFirstLock(record: TransferRecord) {
   askAbout(record.id);
   page.show(record.id);
   await sendLock(record, true);
@@ -781,7 +839,7 @@ async function signRelease(record: TransferRecord, checked: Promise<void>) {
   );
   try {
     const asked = { nimiq: record.nimiq!, ...shownOf(record) };
-    const signed = await getHub()!.signRelease(prepared, asked);
+    const signed = await getHub()!.signRelease(prepared, asked, record);
     const burn = readBurnRecord((await prepared).burn_record);
     return { ...signed, nonce: Number(burn!.nonce) };
   } catch (error) {
@@ -821,11 +879,41 @@ async function mint(record: TransferRecord, checked: Promise<void>) {
   keepRedeem(record, { what: "mint", hash, certain: true }, takeBack());
 }
 
-async function release(record: TransferRecord, checked: Promise<void>) {
+const release = (record: TransferRecord, checked: Promise<void>) =>
+  sendRelease(record, () => signRelease(record, checked));
+
+/**
+ * The same, once the Hub is back in place of the page, with the release that the user signed there.
+ * What was checked before is not checked again, as after the popup; but the page left while it held
+ * the right to redeem a stranger's transfer, which it has to take again.
+ */
+async function resumeRelease({ prepared, record }: Kept["signBridgeRelease"], signed: Signed) {
+  page.show(record.id);
+  const turn = record.foreign ? exclusive(record.kind, destinationOf(record)!) : null;
+  try {
+    await sendRelease(record, async () => {
+      await turn?.held;
+      // The Hub was asked only for the release of a burn: see `Hub.signRelease`.
+      return { ...signed, nonce: Number(readBurnRecord(prepared.burn_record)!.nonce) };
+    });
+  } finally {
+    turn?.release();
+  }
+}
+
+/**
+ * Send a release, and keep what came of it.
+ *
+ * @param signing  resolves to the signed release, with the number of the burn that it is of
+ */
+async function sendRelease(
+  record: TransferRecord,
+  signing: () => Promise<Signed & { nonce: number }>,
+) {
   // The burn that is released, whatever the store has by now.
   let burn = record;
   try {
-    const { nonce, ...signed } = await signRelease(record, checked);
+    const { nonce, ...signed } = await signing();
     burn = { ...record, nonce };
     const takeBack = noteAttempt(burn);
     let certain = true;

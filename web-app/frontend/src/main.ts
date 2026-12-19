@@ -65,6 +65,11 @@ function open(config: Config) {
   window.addEventListener("storage", (event) => {
     if (store.isKey(event.key)) store.changed();
   });
+  // A page that left for the Hub may come back from the browser's cache as it was then, waiting for
+  // an answer that never comes. Loaded anew, it hears that the user went back.
+  window.addEventListener("pageshow", (event) => {
+    if (event.persisted && session.getHub()?.left) location.reload();
+  });
   onLayout(() => {
     phone.value = isMobile && isOneColumn();
   });
@@ -76,6 +81,8 @@ function open(config: Config) {
   // nothing waits for it but the first drawing, for a moment, as whoever is connected already would
   // see "Connect" flash by.
   const restored = session.restore();
+  // The Hub may have sent the user back here, with what they signed in it.
+  void actions.resume();
   tracker.start();
   opened = true;
   const draw = () => {
