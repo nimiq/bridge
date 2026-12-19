@@ -62,6 +62,7 @@ export const DURING: Record<During, "lock" | "burn" | null> = {
 export const CODES: Record<WalletCode, true> = {
   "hub-closed": true,
   "hub-blocked": true,
+  "hub-unopened": true,
   "evm-declined": true,
   "evm-network": true,
   "evm-account": true,

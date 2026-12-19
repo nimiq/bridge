@@ -39,12 +39,47 @@ export interface SignedTransaction {
   hash: string; // HEX
 }
 
-/** The popup behaviour only: the redirect behaviour would resolve to nothing. */
+/** How a request opens the Hub. The client's own default is a popup. */
+export interface RequestBehavior {}
+
+/**
+ * The Hub opens in place of the page, and sends the user back to `returnUrl` with its answer. The
+ * request's method then resolves to nothing, once the page is leaving. `localState` is kept in
+ * `sessionStorage` until then, and comes back with the answer.
+ */
+interface RedirectRequestBehavior {
+  new (returnUrl?: string, localState?: Record<string, unknown>): RequestBehavior;
+}
+
+/** Each request resolves to nothing with a `RedirectRequestBehavior`: its answer comes to `on`. */
 export default class HubApi {
+  static RedirectRequestBehavior: RedirectRequestBehavior;
   constructor(endpoint: string);
-  chooseAddress(request: Promise<ChooseAddressRequest> | ChooseAddressRequest): Promise<ChooseAddressResult>;
-  signBridgeLock(request: Promise<SignBridgeLockRequest> | SignBridgeLockRequest): Promise<SignedTransaction>;
+  chooseAddress(
+    request: Promise<ChooseAddressRequest> | ChooseAddressRequest,
+    behavior?: RequestBehavior,
+  ): Promise<ChooseAddressResult>;
+  signBridgeLock(
+    request: Promise<SignBridgeLockRequest> | SignBridgeLockRequest,
+    behavior?: RequestBehavior,
+  ): Promise<SignedTransaction>;
   signBridgeRelease(
     request: Promise<SignBridgeReleaseRequest> | SignBridgeReleaseRequest,
+    behavior?: RequestBehavior,
   ): Promise<SignedTransaction>;
+  /**
+   * Be told of the answer to a redirect with this command, and of the `localState` that it was
+   * made with. An answer comes only from `checkRedirectResponse`.
+   */
+  on(
+    command: "choose-address" | "sign-bridge-lock" | "sign-bridge-release",
+    resolve: (result: unknown, state: Record<string, unknown> | null) => void,
+    reject?: (error: Error, state: Record<string, unknown> | null) => void,
+  ): void;
+  /**
+   * Hand the answer in the page's address to `on`: also a rejection, if the user went back from the
+   * Hub with the browser's button. It saves the answer in `sessionStorage`, and leaves `rpcId` in the
+   * query, by which it would hand the same answer over again on reload.
+   */
+  checkRedirectResponse(): Promise<void>;
 }

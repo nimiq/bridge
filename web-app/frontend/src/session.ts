@@ -6,7 +6,7 @@
 import * as api from "./api.ts";
 import { getContext } from "./context.ts";
 import type { Balances, Chain, Session } from "./types.ts";
-import { EvmWallet, evmWallets, Hub, type WalletChoice } from "./wallets.ts";
+import { EvmWallet, evmWallets, Hub, hubOpensInPlace, type WalletChoice } from "./wallets.ts";
 
 const KEY = "nimiq-bridge:session";
 
@@ -77,7 +77,12 @@ function accountsChanged(side: Chain) {
 
 export async function connectNimiq() {
   // Set by `restore`, which runs before the page can be used.
-  session.nimiq = await hub!.chooseAddress();
+  useNimiq(await hub!.chooseAddress());
+}
+
+/** Go on with the address that the user chose in the Hub: also once it is back in place of the page. */
+export function useNimiq(chosen: NonNullable<Session["nimiq"]>) {
+  session.nimiq = chosen;
   accountsChanged("nimiq");
 }
 
@@ -186,7 +191,7 @@ export async function renewBalances() {
  */
 export async function restore() {
   const { hub_url: url, evm, contracts } = getContext()!;
-  hub = new Hub(url, { ...contracts, evm_chain_id: evm.chain_id });
+  hub = new Hub(url, { ...contracts, evm_chain_id: evm.chain_id }, hubOpensInPlace());
   let stored: Stored = {};
   try {
     stored = JSON.parse(localStorage.getItem(KEY) ?? "{}") ?? {};

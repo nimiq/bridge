@@ -92,7 +92,7 @@ function problemOf(
 ): Problem | null {
   const code = (
     state.hub === "closes"
-      ? ["hub-closed", "You closed the Nimiq Hub before signing."]
+      ? ["hub-closed", "You canceled the Nimiq Hub before signing."]
       : state.hub === "blocked"
         ? ["hub-blocked", "The browser blocked the Nimiq Hub's window. Allow popups for this page."]
         : state.wallets.some((wallet) => wallet.chain !== undefined)

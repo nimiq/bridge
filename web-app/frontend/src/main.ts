@@ -65,6 +65,11 @@ function open(config: Config) {
   window.addEventListener("storage", (event) => {
     if (store.isKey(event.key)) store.changed();
   });
+  // A page that left for the Hub may come back from the browser's cache as it was then, waiting for
+  // an answer that never comes. Loaded anew, it hears that the user went back.
+  window.addEventListener("pageshow", (event) => {
+    if (event.persisted && session.getHub()?.left) location.reload();
+  });
   onLayout(() => {
     phone.value = isMobile && isOneColumn();
   });
@@ -78,11 +83,18 @@ function open(config: Config) {
   const restored = session.restore();
   tracker.start();
   opened = true;
-  const draw = () => {
-    start.bridge ??= { config, state };
+  const begin = () => {
+    if (start.bridge) return;
+    // The Hub may have sent the user back here, with what they signed in it. That waits as long as
+    // the drawing, and no longer: the page goes on for the accounts that it shows, and whatever is
+    // told before they are back would be taken for something about others once they are. It has
+    // begun before anything is drawn, so nobody can ask for something else first. The answer does
+    // not get lost meanwhile: wallets.ts knows where the page was when it loaded.
+    void actions.resume();
+    start.bridge = { config, state };
   };
-  void restored.finally(draw);
-  setTimeout(draw, WALLET_MS);
+  void restored.finally(begin);
+  setTimeout(begin, WALLET_MS);
 }
 
 let again: ReturnType<typeof setTimeout> | undefined;
