@@ -427,7 +427,7 @@ test("a screen reader hears that a wallet is asked, and that nothing came of it"
   const closed = { during: "lock", code: "hub-closed", message: "", maybeSent: false } as const;
   assert.equal(
     heard({ problem: closed }),
-    "Nothing was locked. You closed the Nimiq Hub before signing.",
+    "Nothing was locked. You canceled the Nimiq Hub before signing.",
   );
   // A heading is not an answer.
   assert.equal(heard({ foreign: [strangersLock()] }), "");
@@ -443,9 +443,7 @@ test("a wallet is being asked", () => {
   assert.deepEqual(side(lock, "evm"), ["You receive, in wNIM", "plain", "small"]);
   assert.deepEqual(labels(lock, "nimiq"), ["waiting: Waiting for the Nimiq Hub…"]);
   assert.deepEqual(effects(lock, "nimiq"), [null]);
-  assert.deepEqual(lock.nimiq.texts, [
-    "Approve the lock in the Hub’s window. Close that window to cancel.",
-  ]);
+  assert.deepEqual(lock.nimiq.texts, ["Approve the lock in the Hub."]);
   assert.deepEqual(lock.evm, transferView(input()).evm);
 
   const burn = transferView(input({ direction: "burn", amount: "2500", busy: { during: "burn" } }));
@@ -499,7 +497,7 @@ test("a blocked window, in the words for a phone", () => {
 
 test("connecting did not work", () => {
   const rows: [WalletCode | null, During, string | null, string][] = [
-    ["hub-closed", "connect-nimiq", null, "You closed the Nimiq Hub before choosing an account."],
+    ["hub-closed", "connect-nimiq", null, "You canceled the Nimiq Hub before choosing an account."],
     [
       "hub-blocked",
       "connect-nimiq",
@@ -744,7 +742,7 @@ test("the bold start of an answer stays where it is read", () => {
   const warned = transferView(input({ health: ATTENTION, problem: closed }));
   assert.equal(warned.nimiq.number.error!.text, "Wait before you transfer. See why");
   assert.equal(warned.nimiq.strong, "Nothing was locked.");
-  assert.deepEqual(warned.nimiq.texts, ["You closed the Nimiq Hub before signing."]);
+  assert.deepEqual(warned.nimiq.texts, ["You canceled the Nimiq Hub before signing."]);
 
   // Behind another text it is no start any more, and goes back to its sentence.
   const later = transferView(
@@ -753,7 +751,7 @@ test("the bold start of an answer stays where it is read", () => {
   assert.equal(later.nimiq.strong, null);
   assert.deepEqual(later.nimiq.texts, [
     "Wait before you transfer.",
-    "Nothing was locked. You closed the Nimiq Hub before signing.",
+    "Nothing was locked. You canceled the Nimiq Hub before signing.",
   ]);
   const declined = { during: "burn", code: "evm-declined", message: "", maybeSent: false } as const;
   const burn = transferView(
@@ -854,7 +852,7 @@ test("an answer keeps its words on a side that is not connected, or receives", (
   } as const;
   const welcome = transferView(input({ session: NO_EVM, welcomed: false, problem: other }));
   assert.equal(welcome.state, "welcome");
-  assert.deepEqual(welcome.nimiq.texts, ["You closed the Nimiq Hub before choosing an account."]);
+  assert.deepEqual(welcome.nimiq.texts, ["You canceled the Nimiq Hub before choosing an account."]);
 
   // The wallet went away after it was asked.
   const lost = {

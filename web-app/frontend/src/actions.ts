@@ -7,7 +7,7 @@ import * as api from "./api.ts";
 import { readBurnRecord } from "./burn.ts";
 import { getContext } from "./context.ts";
 import { exclusive } from "./exclusive.ts";
-import { parseNim } from "./format.ts";
+import { lunaToNim, parseNim } from "./format.ts";
 import { applyState, canDismiss, REDEEM, stampSteps } from "./progress.ts";
 import * as session from "./session.ts";
 import { accounts, getHub, getWallet } from "./session.ts";
@@ -40,6 +40,11 @@ export interface Page {
   show(id: string): void;
   /** What `getBusy` or `getProblem` say is new. */
   changed(): void;
+  /**
+   * Put the amount of a transfer back in its field, as the user typed it: the page has loaded anew
+   * while the Hub was asked about it.
+   */
+  refill(kind: Kind, amount: string): void;
 }
 
 /** What is thrown here: by the server's API, by a wallet or the Hub, or by this module. */
@@ -280,6 +285,8 @@ export async function resume() {
     case "chooseAddress":
       return withWallet("connect-nimiq", async () => session.useNimiq(givenBy(returned)));
     case "signBridgeLock":
+      // The Hub was asked for exactly that amount: see `Hub.signLock`.
+      page.refill("lock", lunaToNim(returned.kept.prepared.value_luna, "").trim());
       return withWallet("lock", async () => resumeLock(returned.kept, givenBy(returned)));
     case "signBridgeRelease": {
       const { record } = returned.kept;

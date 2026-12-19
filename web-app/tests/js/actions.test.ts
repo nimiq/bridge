@@ -354,7 +354,7 @@ test("a lock that is not signed leaves nothing", async () => {
   await page.actions.lock("12.5", []);
   assert.deepEqual(page.store.all(), []);
   assert.deepEqual(page.server.posts, ["POST /api/prepare/lock"]);
-  assert.equal(page.actions.getProblem()!.message, "You closed the Nimiq Hub before signing.");
+  assert.equal(page.actions.getProblem()!.message, "You canceled the Nimiq Hub before signing.");
   assert.deepEqual(page.shown, []);
 });
 

@@ -222,7 +222,7 @@ function stage({
     world.problem = problem && { ...FAILED, ...problem };
     tell.actions();
   };
-  return { state, world, calls, tell, store, storage, answer, parts, phone };
+  return { state, world, calls, tell, store, storage, answer, parts, phone, on };
 }
 
 const FAILED: Problem = { during: "lock", code: null, message: "Odd.", maybeSent: false };
@@ -332,6 +332,22 @@ test("the amount stays if the wallet declined", () => {
   assert.equal(view(state).state, "new");
   assert.equal(view(state).nimiq.number.text, "12,500");
   assert.equal(view(state).nimiq.strong, "Nothing was locked.");
+});
+
+test("the amount of a lock is put back once the Hub has been asked in place of the page", () => {
+  const { state, world, tell, on } = stage();
+  state.switchDirection();
+  assert.equal(view(state).lean, "evm");
+  // The page has loaded anew, and goes on with what the Hub signed: it is busy with the lock.
+  world.busy = { during: "lock" };
+  on.page.refill("lock", "12,500.5");
+  tell.actions();
+  assert.equal(view(state).lean, "nimiq");
+  assert.deepEqual(numbers(state), ["12,500.5", "12,500.5"]);
+  // The user canceled in the Hub: the amount stays, to lock again.
+  world.busy = null;
+  tell.actions();
+  assert.deepEqual(numbers(state), ["12,500.5", "12,500.5"]);
 });
 
 test("an invalid amount is not sent, and is then explained", () => {

@@ -498,10 +498,13 @@ export async function openPage({
   for (const record of records) store.add(record);
   tracker.init(store);
   const shown: string[] = [];
+  /** The amounts that the page put back in their fields. */
+  const refilled: [string, string][] = [];
   /** What the page read each time it was told of a change. */
   const told: { busy: string | null; problem: string | null }[] = [];
   actions.init(store, {
     show: (id) => void shown.push(id),
+    refill: (kind, amount) => void refilled.push([kind, amount]),
     changed: () =>
       void told.push({
         busy: actions.getBusy()?.during ?? null,
@@ -533,6 +536,7 @@ export async function openPage({
     choice,
     shown,
     told,
+    refilled,
     tab: inTab,
   };
 }

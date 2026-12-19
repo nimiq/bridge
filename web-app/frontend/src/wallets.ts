@@ -479,7 +479,7 @@ export function hubError(error: unknown): Error {
   const message = (error as Failure | undefined)?.message ?? String(error);
   // Gone back from it, when it was open in place of the page.
   if (/cancel|connection was closed|popup.*closed|request aborted/i.test(message)) {
-    return new DeclinedError("You closed the Nimiq Hub before signing.", "hub-closed");
+    return new DeclinedError("You canceled the Nimiq Hub before signing.", "hub-closed");
   }
   if (/failed to open popup/i.test(message)) {
     return new WalletError(

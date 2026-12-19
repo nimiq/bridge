@@ -449,6 +449,11 @@ export function createState(parts: Parts): State {
 
   actions.init(store, {
     show,
+    refill(kind, text) {
+      setDirection(kind);
+      amount.value = text;
+      asked.value = plainAmount(text);
+    },
     changed() {
       busy.value = actions.getBusy();
       readProblem();

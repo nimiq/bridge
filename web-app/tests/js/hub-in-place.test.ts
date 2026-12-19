@@ -92,6 +92,7 @@ test("a lock is signed in the Hub in place of the page, then stored and sent onc
   assert.equal(record.expires_at_block, prepared.expires_at_block);
   assert.deepEqual(back.server.sent("POST /api/send/lock"), [{ transaction: SIGNED.hex }]);
   assert.deepEqual(back.shown, [record.id]);
+  assert.deepEqual(back.refilled, [["lock", "1"]]);
   assert.equal(back.actions.getProblem(), null);
   assert.equal(back.actions.getBusy(), null);
 
@@ -129,6 +130,8 @@ test("a lock that the user cancels in the Hub, or goes back from, did not happen
     const problem = back.actions.getProblem();
     assert.equal(problem?.during, "lock", leave);
     assert.equal(problem?.code, "hub-closed", leave);
+    // What was typed is back in its field, to lock again.
+    assert.deepEqual(back.refilled, [["lock", "1"]], leave);
     assert.deepEqual(back.store.all(), [], leave);
     assert.deepEqual(back.server.posts, [], leave);
     assert.deepEqual(keptByHub(back.tab), [], leave);

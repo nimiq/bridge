@@ -1279,7 +1279,7 @@ test("a wallet is asked for the second half", () => {
   ]);
   assert.deepEqual(
     [release.nimiq.heading, release.nimiq.texts],
-    [null, ["Approve the release in the Hub’s window. Close that window to cancel."]],
+    [null, ["Approve the release in the Hub."]],
   );
   // Asked for something else, it cannot be asked for this.
   for (const during of ["burn", "find", "connect-evm", "connect-nimiq"] as const) {
@@ -1297,7 +1297,7 @@ test("what the wallet answered about the second half", () => {
   assert.deepEqual(labels(declined, "evm"), ["go: Mint wNIM"]);
   const closed = ask("release", "hub-closed", readyBurn());
   assert.equal(closed.nimiq.strong, "Nothing was released.");
-  assert.deepEqual(closed.nimiq.texts, ["You closed the Nimiq Hub before signing."]);
+  assert.deepEqual(closed.nimiq.texts, ["You canceled the Nimiq Hub before signing."]);
   const network = ask("mint", "evm-network", readyLock());
   assert.deepEqual(network.evm.number.error, alarm(OTHER_NETWORK));
   assert.deepEqual(network.evm.texts, [
@@ -1318,7 +1318,7 @@ test("what the wallet answered about the second half", () => {
   ]);
   assert.deepEqual(ask("release", "hub-closed", readyBurn({ redeem: STUCK })).nimiq.texts, [
     "The release is taking long. You can safely try it again.",
-    "You closed the Nimiq Hub before signing.",
+    "You canceled the Nimiq Hub before signing.",
   ]);
   // What became of the transfer has overtaken the answer, or it was about another one.
   for (const record of [crossingLock(), doneLock(), unclearLock(), failedLock()]) {
@@ -1380,7 +1380,7 @@ test("a mint that may have been sent is not said to have failed", () => {
 
   // One that was certainly not sent is told as before.
   const rows: [WalletCode | null, string | null, string | null, string][] = [
-    ["hub-closed", null, "Nothing was minted.", "You closed the Nimiq Hub before signing."],
+    ["hub-closed", null, "Nothing was minted.", "You canceled the Nimiq Hub before signing."],
     [
       "hub-blocked",
       HUB_BLOCKED,
@@ -1522,7 +1522,7 @@ test("connecting did not work, with a transfer on the page", () => {
     maybeSent: false,
   } as const;
   const passive = show(readyLock(), { problem: closed });
-  assert.deepEqual(passive.nimiq.texts, ["You closed the Nimiq Hub before choosing an account."]);
+  assert.deepEqual(passive.nimiq.texts, ["You canceled the Nimiq Hub before choosing an account."]);
   const declined = {
     during: "connect-evm",
     code: "evm-declined",
